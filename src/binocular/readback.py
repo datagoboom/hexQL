@@ -16,20 +16,22 @@ from binocular.query.chain import k_shortest
 from binocular.query.context import Context
 from binocular.store import FactStore
 
-LEVELS = ("signature", "outline", "pcode", "asm", "decomp")
+LEVELS = ("bytes", "signature", "outline", "pcode", "asm", "decomp")
 
 
 def read_back(store: FactStore, sha256: str, addr: int, level: str = "asm",
-              escalate: bool = False) -> dict[str, Any]:
+              escalate: bool = False, length: int = 64) -> dict[str, Any]:
     if level not in LEVELS:
         raise ValueError(f"level must be one of {LEVELS}, got {level!r}")
+    if length <= 0 or length > 4096:
+        raise ValueError("length must be in 1..4096")
 
     provider = "taint_vex" if escalate else "pcode_slice"
     ctx = Context(store, sha256, provider=provider)
     func = ctx.function_at(addr)
 
     annotations = _annotations(ctx, func, addr)
-    body = _render(store, sha256, ctx, func, addr, level)
+    body = _render(store, sha256, ctx, func, addr, level, length)
     out: dict[str, Any] = {
         "ref": {"addr": addr},
         "level": level,
@@ -67,8 +69,11 @@ def _partial_path(ctx: Context, func_addr: int) -> dict:
             "note": "taint undetermined beyond here — next read target"}
 
 
-def _render(store, sha256, ctx, func, addr, level) -> dict:
+def _render(store, sha256, ctx, func, addr, level, length=64) -> dict:
     adapter = os.environ.get("BINOCULAR_ADAPTER", "mock").lower()
+    if level == "bytes":
+        return (_ghidra_render(store, sha256, addr, level, length) if adapter == "ghidra"
+                else _mock_render(addr, level, length))
     if level == "signature":
         if not func:
             return {"signature": None}
@@ -88,7 +93,10 @@ def _render(store, sha256, ctx, func, addr, level) -> dict:
     return _mock_render(addr, level)
 
 
-def _mock_render(addr: int, level: str) -> dict:
+def _mock_render(addr: int, level: str, length: int = 64) -> dict:
+    if level == "bytes":
+        data = bytes((addr + i) & 0xFF for i in range(length))  # deterministic stub
+        return {"bytes": data.hex(), "length": length, "addr": addr}
     if level == "pcode":
         return {"pcode": [
             f"(unique, 0x100, 8) = LOAD (ram, {hex(addr)})",
@@ -105,7 +113,7 @@ def _mock_render(addr: int, level: str) -> dict:
                       for i, (m, o) in enumerate(stub)]}
 
 
-def _ghidra_render(store, sha256, addr, level) -> dict:
+def _ghidra_render(store, sha256, addr, level, length=64) -> dict:
     import pyghidra
 
     pyghidra.start()
@@ -114,6 +122,15 @@ def _ghidra_render(store, sha256, addr, level) -> dict:
         program = flat_api.getCurrentProgram()
         space = program.getAddressFactory().getDefaultAddressSpace()
         a = space.getAddress(addr)
+        if level == "bytes":
+            mem, buf, cur = program.getMemory(), bytearray(), a
+            for _ in range(length):
+                try:
+                    buf.append(mem.getByte(cur) & 0xFF)
+                    cur = cur.add(1)
+                except Exception:  # uninitialized/unmapped — stop at the gap
+                    break
+            return {"bytes": buf.hex(), "length": len(buf), "addr": addr}
         if level == "asm":
             listing = program.getListing()
             lines, cur = [], a

@@ -74,6 +74,69 @@ def test_annotation_to_function(fact_and_anno):
     assert aq(fact_and_anno, "annotation.function.name:main")["count"] == 2
 
 
+# ---- 9c/9d: API write path + the `bytes` read rung --------------------------
+
+def _app_client(tmp_path):
+    from fastapi.testclient import TestClient
+    from binocular import config
+    from binocular.api.app import create_app
+    inbox, store = tmp_path / "inbox", tmp_path / "store"
+    inbox.mkdir(); store.mkdir()
+    (inbox / "s.bin").write_bytes(b"\x7fELF" + b"\x00" * 1024)
+    cfg = config.Config(inbox_dir=str(inbox), store_dir=str(store), adapter="mock", max_workers=1)
+    return TestClient(create_app(cfg))
+
+
+def _analyze(client):
+    import time
+    jid = client.post("/analyze", json={"filename": "s.bin"}).json()["job_id"]
+    for _ in range(200):
+        b = client.get(f"/status/{jid}").json()
+        if b["state"] in ("ready", "failed"):
+            assert b["state"] == "ready", b
+            return b["sha256"]
+        time.sleep(0.05)
+    raise AssertionError("analyze timed out")
+
+
+def test_api_annotate_lifecycle(tmp_path):
+    with _app_client(tmp_path) as client:
+        sha = _analyze(client)
+        # create
+        r = client.post("/annotate", json={"binary": sha, "addr": 0x401000, "length": 8,
+                                           "text": "heap overflow here", "kind": "finding",
+                                           "tags": ["overflow"], "confidence": "high"})
+        assert r.status_code == 200, r.text
+        aid = r.json()["id"]
+        assert r.json()["kind"] == "finding"
+        # list
+        assert len(client.get(f"/annotations/{sha}").json()["annotations"]) == 1
+        # it's queryable through /query immediately
+        q = client.post("/query", json={"binary": sha, "q": 'annotation.text ~ "overflow"'}).json()
+        assert q["count"] == 1
+        # patch
+        p = client.patch(f"/annotations/{sha}/{aid}", json={"confidence": "med", "kind": "cleared"})
+        assert p.status_code == 200 and p.json()["kind"] == "cleared"
+        # delete
+        assert client.delete(f"/annotations/{sha}/{aid}").status_code == 200
+        assert client.get(f"/annotations/{sha}").json()["annotations"] == []
+        # patch/delete of unknown id -> 404
+        assert client.delete(f"/annotations/{sha}/nope").status_code == 404
+        # bad enum -> 400
+        assert client.post("/annotate", json={"binary": sha, "addr": 1, "text": "x",
+                                              "kind": "bogus"}).status_code == 400
+
+
+def test_api_read_bytes_rung(tmp_path):
+    with _app_client(tmp_path) as client:
+        sha = _analyze(client)
+        r = client.post("/read", json={"binary": sha, "addr": 0x401000,
+                                       "level": "bytes", "length": 16}).json()
+        assert r["level"] == "bytes"
+        assert r["length"] == 16
+        assert len(bytes.fromhex(r["bytes"])) == 16
+
+
 def test_add_and_get(store):
     a = store.add(SHA, Annotation(addr=0x401000, length=16, text="palette overread",
                                   kind="finding", tags=["overflow", "attacker-controlled"],

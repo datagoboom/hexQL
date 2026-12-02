@@ -15,7 +15,7 @@ from binocular import __version__, config
 from binocular.api.jobs import JobManager
 from binocular.query import QueryError, explain_query, run_query
 from binocular.readback import read_back
-from binocular.store import FactStore
+from binocular.store import Annotation, AnnotationStore, FactStore
 
 
 class AnalyzeRequest(BaseModel):
@@ -32,6 +32,30 @@ class ReadRequest(BaseModel):
     binary: str
     addr: int
     level: str = "asm"
+    length: int = 64   # only used by the `bytes` rung
+
+
+class AnnotateRequest(BaseModel):
+    binary: str
+    addr: int
+    text: str
+    length: int = 0
+    kind: str = "label"
+    tags: list[str] = []
+    author: str = "agent"
+    confidence: str = "med"
+    evidence: str | None = None
+
+
+class AnnotationPatch(BaseModel):
+    addr: int | None = None
+    length: int | None = None
+    kind: str | None = None
+    text: str | None = None
+    tags: list[str] | None = None
+    author: str | None = None
+    confidence: str | None = None
+    evidence: str | None = None
 
 
 def _safe_inbox_path(inbox_dir: str, filename: str) -> str:
@@ -60,9 +84,16 @@ def create_app(cfg: config.Config | None = None) -> FastAPI:
     jobs = JobManager(cfg.store_dir, cfg.adapter, cfg.max_workers)
     os.makedirs(cfg.inbox_dir, exist_ok=True)
 
+    annos = AnnotationStore(cfg.store_dir)
+
     app.state.cfg = cfg
     app.state.store = store
     app.state.jobs = jobs
+    app.state.annos = annos
+
+    def _require_binary(sha: str) -> None:
+        if store.summary(sha) is None:
+            raise HTTPException(404, detail=f"no analyzed binary {sha}")
 
     @app.get("/health")
     def health():
@@ -120,12 +151,49 @@ def create_app(cfg: config.Config | None = None) -> FastAPI:
 
     @app.post("/read")
     def read(req: ReadRequest):
-        if store.summary(req.binary) is None:
-            raise HTTPException(404, detail=f"no analyzed binary {req.binary}")
+        _require_binary(req.binary)
         try:
-            return read_back(store, req.binary, req.addr, req.level)
+            return read_back(store, req.binary, req.addr, req.level, length=req.length)
         except ValueError as e:
             raise HTTPException(400, detail=str(e)) from e
+
+    # -- annotations (Phase 9c) ------------------------------------------------
+
+    @app.post("/annotate")
+    def annotate(req: AnnotateRequest):
+        _require_binary(req.binary)
+        try:
+            a = annos.add(req.binary, Annotation(
+                addr=req.addr, length=req.length, text=req.text, kind=req.kind,
+                tags=req.tags, author=req.author, confidence=req.confidence,
+                evidence=req.evidence))
+        except ValueError as e:
+            raise HTTPException(400, detail=str(e)) from e
+        return annos.get(req.binary, a.id)
+
+    @app.get("/annotations/{binary}")
+    def list_annotations(binary: str):
+        _require_binary(binary)
+        return {"annotations": annos.list(binary)}
+
+    @app.patch("/annotations/{binary}/{anno_id}")
+    def patch_annotation(binary: str, anno_id: str, patch: AnnotationPatch):
+        _require_binary(binary)
+        fields = {k: v for k, v in patch.model_dump().items() if v is not None}
+        try:
+            ok = annos.update(binary, anno_id, **fields)
+        except ValueError as e:
+            raise HTTPException(400, detail=str(e)) from e
+        if not ok:
+            raise HTTPException(404, detail=f"no such annotation {anno_id}")
+        return annos.get(binary, anno_id)
+
+    @app.delete("/annotations/{binary}/{anno_id}")
+    def delete_annotation(binary: str, anno_id: str):
+        _require_binary(binary)
+        if not annos.delete(binary, anno_id):
+            raise HTTPException(404, detail=f"no such annotation {anno_id}")
+        return {"deleted": anno_id}
 
     return app
 
