@@ -77,9 +77,10 @@ def get_slicer(provider: str, binary_path: str | None = None, adapter: str = "mo
                baddr: int = 0) -> Slicer:
     """Pick the T2 value provider.
 
-    On the Ghidra backend, `pcode_slice` is the REAL high-p-code slicer; `taint_vex` is still
-    the mock angr stand-in (the gated escalation, not yet built). On the mock backend (tests),
-    both are deterministic mocks.
+    On the Ghidra backend, `pcode_slice` is the REAL high-p-code slicer and `taint_vex` is the
+    REAL angr interprocedural taint engine (CFG-directed, bounded — see spine/angr_taint.py):
+    it resolves cross-call taint that `pcode_slice` leaves `undetermined`. On the mock backend
+    (tests), both are deterministic mocks.
     """
     if adapter == "ghidra" and binary_path:
         if provider == "pcode_slice":

@@ -12,3 +12,6 @@ vendor/
 
 .claude/*
 !.claude/skills/
+
+# compiled bench targets (sources are tracked, binaries are built on demand)
+bench/interproc/interproc
