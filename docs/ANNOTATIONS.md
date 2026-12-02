@@ -110,8 +110,14 @@ instructions (existing threat model).
   the app + engine `_ctx`; a thin client so an agent can annotate. TestClient tests.
 - **9d — `read` endpoint.** `readback.read(addr, len, rung)` with `bytes` + `disasm`; API
   `GET /read`. Tests (bytes on any binary; disasm behind the ghidra adapter). `decomp` optional.
-- **9e — Honesty + coverage.** `reviewed` metric in coverage; `ignore annotations` facts-only
-  switch; `kind:cleared` semantics; `at` / `has` grammar sugar. Docs + tests.
+- **9e — Honesty + coverage. ✅ (minus `at`)** Shipped: `sink.reviewed` / `sink.cleared`
+  derived fields (so the frontier is the friendlier `sink not reviewed`); the analysis-coverage
+  metric on `coverage` (`reviewed` fraction + `reviewed_sinks` / `sink_total`); the
+  `ignore annotations` facts-only switch (suppresses the whole inference layer — entity,
+  relations, and the reviewed/cleared derivations); and the `has` operator (`tags has "x"`).
+  **Deferred:** `at <addr>` (length-aware point covering) — needs a row-level predicate that
+  doesn't fit the scalar-matcher model; `annotation.addr in a..b` plus the `.annotations`
+  relations cover spatial lookup for now.
 
 **Done when:** an agent can `read` a directed address, write an annotation there, and later
 `sink where not function.annotations` to see exactly what it has and hasn't reviewed — across

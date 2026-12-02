@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from binocular.query import ast
 from binocular.query.ast import ParseError, parse
 from binocular.query.context import Context
 from binocular.query.evaluator import EvalError, FanoutError, evaluate, plan_explain
@@ -22,8 +23,15 @@ class QueryError(ValueError):
         self.payload = payload
 
 
-def _ctx(store: FactStore, sha256: str, escalate: bool) -> Context:
-    return Context(store, sha256, provider="taint_vex" if escalate else "pcode_slice")
+def _ctx(store: FactStore, sha256: str, escalate: bool, ignore_annotations: bool = False) -> Context:
+    return Context(store, sha256, provider="taint_vex" if escalate else "pcode_slice",
+                   ignore_annotations=ignore_annotations)
+
+
+def _ignores_annotations(tree) -> bool:
+    clauses = getattr(tree, "clauses", ())
+    return any(isinstance(c, ast.Ignore) and c.name in ("annotations", "annotation")
+               for c in clauses)
 
 
 def run_query(store: FactStore, sha256: str, q: str, escalate: bool = False) -> dict[str, Any]:
@@ -34,7 +42,7 @@ def run_query(store: FactStore, sha256: str, q: str, escalate: bool = False) -> 
     except ParseError as e:
         raise QueryError(f"parse error: {e}") from e
     try:
-        return evaluate(tree, _ctx(store, sha256, escalate))
+        return evaluate(tree, _ctx(store, sha256, escalate, _ignores_annotations(tree)))
     except FanoutError as e:
         raise QueryError(str(e), payload=e.payload) from e
     except EvalError as e:

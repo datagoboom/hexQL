@@ -107,6 +107,7 @@ ENTITIES: dict[str, Entity] = {
         "source_reachable": Scalar("bool"), "score": Scalar("int"),
         "barriers": Scalar("int"), "has_barrier": Scalar("bool"),
         "via_wrapper": Scalar("bool"),
+        "reviewed": Scalar("bool"), "cleared": Scalar("bool"),   # §9e (annotation-derived)
     }, {
         "function": Relation("function", collection=False),
         "annotations": Relation("annotation", True),
@@ -121,6 +122,8 @@ ENTITIES: dict[str, Entity] = {
         "overall": Scalar("enum"), "linkage": Scalar("enum"), "symbols": Scalar("enum"),
         "signatures": Scalar("enum"), "indirect_total": Scalar("int"),
         "indirect_resolved": Scalar("int"), "packed": Scalar("bool"),
+        "reviewed": Scalar("int"), "reviewed_sinks": Scalar("int"),   # §9e analysis coverage
+        "sink_total": Scalar("int"),
     }),
     # --- the inference layer: agent/human judgments, from the AnnotationStore (Phase 9) ---
     "annotation": Entity("annotation", "text", "annotations", {

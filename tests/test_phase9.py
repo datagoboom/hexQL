@@ -127,6 +127,36 @@ def test_api_annotate_lifecycle(tmp_path):
                                               "kind": "bogus"}).status_code == 400
 
 
+def test_reviewed_and_cleared_fields(fact_and_anno):
+    # main holds 2 sinks and is annotated (one finding + one cleared); the other 2 sinks
+    # (sub_1 system, sub_2 printf) are unreviewed.
+    assert aq(fact_and_anno, "sink.reviewed")["count"] == 2
+    assert aq(fact_and_anno, "sink not reviewed")["count"] == 2        # friendlier frontier
+    assert aq(fact_and_anno, "sink.cleared")["count"] == 2             # both main sinks cleared
+
+
+def test_has_operator(fact_and_anno):
+    assert aq(fact_and_anno, 'annotation.tags has "overflow"')["count"] == 1
+    assert aq(fact_and_anno, 'annotation.tags has "safe"')["count"] == 1
+    assert aq(fact_and_anno, 'annotation.tags has "nope"')["count"] == 0
+
+
+def test_coverage_reviewed_metric(fact_and_anno):
+    store, sha = fact_and_anno
+    cov = run_query(store, sha, "sink")["coverage"]
+    assert cov["sink_total"] == 4 and cov["reviewed_sinks"] == 2
+    assert cov["reviewed"] == 0.5
+
+
+def test_ignore_annotations_facts_only(fact_and_anno):
+    # facts-only mode suppresses the whole inference layer
+    assert aq(fact_and_anno, "annotation ignore annotations")["count"] == 0
+    assert aq(fact_and_anno, "sink.reviewed ignore annotations")["count"] == 0
+    assert aq(fact_and_anno, "not sink.function.annotations ignore annotations")["count"] == 4
+    store, sha = fact_and_anno
+    assert run_query(store, sha, "sink ignore annotations")["coverage"]["reviewed"] == 0.0
+
+
 def test_api_read_bytes_rung(tmp_path):
     with _app_client(tmp_path) as client:
         sha = _analyze(client)

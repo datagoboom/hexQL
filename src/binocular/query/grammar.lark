@@ -25,6 +25,7 @@ qualifier: path matcher?                            // bare path = boolean flag
 
 matcher: ":" OP? value                 -> colon     // match / glob (+ optional compare op)
        | OP value                      -> op        // ~ =~ = != > >= < <=
+       | _HAS value                    -> has_      // tags has "overflow"  (list membership)
        | _IN set                       -> in_set    // mnemonic in {call,jmp}
        | _IN RANGE                     -> in_range  // addr in 0x401000..0x402000
 
@@ -38,6 +39,7 @@ seg: "." NAME                          -> field
 clause: ORDERBY path ORDER?            -> order_by
       | LIMITKW INT                    -> limit
       | GROUPBY path                   -> group_by
+      | IGNOREKW NAME                  -> ignore     // facts-only: `ignore annotations`
 
 chain_query: CHAIN selector ARROW selector cclause*
 selector: "(" expr ")"
@@ -61,6 +63,8 @@ MAXHOPS.7: "maxhops"
 ORDERBY.7: "order_by"
 LIMITKW.7: "limit"
 GROUPBY.7: "group_by"
+IGNOREKW.7: "ignore"
+_HAS.7: "has"
 ORDER.6: "asc" | "desc"
 ROOT.5: "binary" | "section" | "segment" | "import" | "export" | "symbol"
       | "string" | "const" | "function" | "func" | "block" | "instruction"

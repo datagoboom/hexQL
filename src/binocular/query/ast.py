@@ -126,11 +126,16 @@ class GroupBy:
 
 
 @dataclass(frozen=True)
+class Ignore:
+    name: str           # a layer to suppress — "annotations" (facts-only mode, §9e)
+
+
+@dataclass(frozen=True)
 class Maxhops:
     n: int
 
 
-Clause = OrderBy | Limit | GroupBy
+Clause = OrderBy | Limit | GroupBy | Ignore
 
 
 # ---- top level --------------------------------------------------------------
@@ -200,6 +205,9 @@ class _Build(Transformer):
     def op(self, c):
         return Op(op=str(c[0]), value=c[1])
 
+    def has_(self, c):
+        return Colon(op=None, value=c[0])   # list membership == bare-colon on a list field
+
     def set(self, c):
         return tuple(c)
 
@@ -235,6 +243,9 @@ class _Build(Transformer):
     def group_by(self, c):
         return GroupBy(_tok(c)[0])
 
+    def ignore(self, c):
+        return Ignore(str(_tok(c)[-1]))
+
     def maxhops(self, c):
         return Maxhops(int(str(_tok(c)[0])))
 
@@ -245,7 +256,7 @@ class _Build(Transformer):
         expr = None
         clauses = []
         for ch in c:
-            if isinstance(ch, (OrderBy, Limit, GroupBy)):
+            if isinstance(ch, (OrderBy, Limit, GroupBy, Ignore)):
                 clauses.append(ch)
             else:
                 expr = ch

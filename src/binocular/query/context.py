@@ -18,9 +18,11 @@ _SIDE = {"annotation"}
 
 
 class Context:
-    def __init__(self, store: FactStore, sha256: str, provider: str = "pcode_slice"):
+    def __init__(self, store: FactStore, sha256: str, provider: str = "pcode_slice",
+                 ignore_annotations: bool = False):
         self.sha256 = sha256
         self.provider = provider            # T2 slicer: pcode_slice | taint_vex (§3)
+        self._ignore_annotations = ignore_annotations   # facts-only mode (§9e)
         self._store = store
         self._slicer = None
         self._arg_cache: dict[tuple, dict] = {}   # memo: (site, n) -> slice (warm session)
@@ -76,14 +78,18 @@ class Context:
 
         self._rank_sinks()
         self._load_annotations()
+        self._mark_reviewed()
 
     def _load_annotations(self) -> None:
         """The inference layer (Phase 9): judgments from the AnnotationStore, keyed to the
-        vaddr space and bound to their containing function for the `.annotations` relations."""
-        try:
-            annos = AnnotationStore(self._store.store_dir).list(self.sha256)
-        except Exception:
-            annos = []
+        vaddr space and bound to their containing function for the `.annotations` relations.
+        In facts-only mode (`ignore annotations`, §9e) the layer is empty."""
+        annos: list[dict] = []
+        if not self._ignore_annotations:
+            try:
+                annos = AnnotationStore(self._store.store_dir).list(self.sha256)
+            except Exception:
+                annos = []
         self._annos_by_func: dict[int, list[dict]] = defaultdict(list)
         for a in annos:
             f = self.function_at(a["addr"])
@@ -92,6 +98,23 @@ class Context:
                 self._annos_by_func[a["function"]].append(a)
         self._annos = annos
         self._rows["annotation"] = annos
+
+    def _mark_reviewed(self) -> None:
+        """Cross the annotation layer with the sinks (§9e): a sink is `reviewed` if any
+        annotation sits on its callsite or in its function, `cleared` if one of those is a
+        `cleared` kind. Also records the analysis-coverage metric on `coverage.reviewed` —
+        the honest complement to the false-clean story (what's been looked at)."""
+        reviewed_n = 0
+        for sk in self._rows.get("sink", []):
+            notes = self.expand("sink", "annotations", sk)
+            sk["reviewed"] = bool(notes)
+            sk["cleared"] = any(n.get("kind") == "cleared" for n in notes)
+            reviewed_n += 1 if sk["reviewed"] else 0
+        total = len(self._rows.get("sink", []))
+        if isinstance(self.coverage, dict):
+            self.coverage["reviewed_sinks"] = reviewed_n
+            self.coverage["sink_total"] = total
+            self.coverage["reviewed"] = round(reviewed_n / total, 3) if total else 0.0
 
     def _annos_covering(self, addr: int) -> list[dict]:
         """Annotations whose [addr, addr+length) range covers `addr` (point containment)."""
