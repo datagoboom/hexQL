@@ -67,3 +67,38 @@ coverage model must *declare* them uncovered rather than imply a clean function 
 A fourth (PNG003) is an in-loop overread reached through an input-read primitive that would
 need an input-read sink category to model. The reachable ceiling for sink-based enumeration on
 this target is thus ~4/7; wrapper recognition reaches 3/7 of it.
+
+## T* — taint in ranking: what the escalation can and can't do
+
+Finding #3 above said ranking needs value-taint. We built it (`Context.rank_with_taint`,
+`ranking.score_sink`'s taint terms) and measured where it bites.
+
+**The probe (decisive).** Running `pcode_slice` over every libpng sink's dangerous arg:
+
+```
+tainted distribution (278 sinks):  undetermined 272,  untainted 6
+```
+
+All three modeled bug functions come back `undetermined` on every candidate arg — origins
+`param` / `global` / `stack`. The attacker-controlled size/pointer enters through **struct
+fields set in other functions** (`png_ptr->width`, `info_ptr->free_me`), and `pcode_slice` is
+*intraprocedural*, so it cannot prove the flow. **Intraprocedural taint is a dead signal for
+the memory-corruption parser class** — a real negative result, not a tuning gap.
+
+**But the mechanism is correct where the flow is traceable.** On an injection binary
+(`bench/inject/`) with paired sinks, the default structural ranking ties the two `system()`
+calls (both 98, `undetermined`); taint-assist resolves each and separates them:
+
+```
+100  CMD_EXEC system   tainted      getenv -> system     (bug, lifted 98 -> 100)
+100  MEM_COPY strcpy    tainted      getenv -> strcpy     (bug)
+ 73  CMD_EXEC system    untainted    system("/bin/ls")    (safe, 98 -> 73)
+ 68  FORMAT   printf    untainted    (safe, 93 -> 68)
+```
+
+**The design line that matters:** taint-assist lifts the bug *only* when the attacker→sink
+flow is intraprocedurally provable, and otherwise returns `undetermined` and leaves the
+structural score untouched — it never fabricates confidence. So for injection-style bugs it
+is the decisive ranking signal; for struct-field memory-corruption flows the honest next step
+is interprocedural taint (`taint_vex`) with a modeled input source, or an input-read sink
+category — both larger efforts, both still inference-free.
