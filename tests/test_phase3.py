@@ -58,8 +58,10 @@ def test_sink_group_by(store_sha):
 # ---- sources ----------------------------------------------------------------
 
 def test_sources(store_sha):
-    assert q(store_sha, "source")["count"] == 1
+    # one dictionary source (recv/NETWORK) + one exported-API entry (main/API_ENTRY, §6.3)
+    assert q(store_sha, "source")["count"] == 2
     assert q(store_sha, "source.category:NETWORK")["count"] == 1
+    assert q(store_sha, "source.category:API_ENTRY")["count"] == 1
 
 
 # ---- import.dangerous / callsites (the §5 headline) -------------------------

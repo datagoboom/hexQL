@@ -105,6 +105,7 @@ ENTITIES: dict[str, Entity] = {
         "unbounded": Scalar("bool"), "arg_of_interest": Scalar("int"),
         "source_reachable": Scalar("bool"), "score": Scalar("int"),
         "barriers": Scalar("int"), "has_barrier": Scalar("bool"),
+        "via_wrapper": Scalar("bool"),
     }, {
         "function": Relation("function", collection=False),
     }),

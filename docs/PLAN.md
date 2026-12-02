@@ -66,14 +66,32 @@ register API (`st.regs.<r>`); `simgr.found` accessed before the stash exists.
 - ✅ **Durable `t2_cache`** — per-binary sidecar JSON (`<hash>.t2.json`, versioned; avoids the
   DuckDB single-writer conflict), write-through from `Context.sink_arg`. Verified: 7.1s cold →
   **0.3s after a container restart** (served without re-warming Ghidra), same result.
-- ◑ **`recall@k` on real binaries** — the harness now runs on real Ghidra-analyzed binaries
-  with real ground truth (planted bug sites): recall@3 = 1.0 on a `system`-injection case
-  (recall@1 = 0.0 — a ranking-tuning signal). **Remaining:** the Magma corpus itself (~130
-  labeled bugs across instrumented libraries) is a multi-hour build, not done here.
+- ✅ **`recall@k` on a real Magma target (libpng, 7 CVEs)** — full pipeline: vulnerable build
+  at Magma's pinned ref → canary→function ground truth → Ghidra analysis → recall@k at
+  function granularity (`bench/magma/`, write-up in `docs/MAGMA.md`). Drove two real backend
+  improvements (below). Modeled 1/7 → **3/7**; the honest sink-based ceiling on this target is
+  ~4/7 (3 bugs are integer/logic/control-flow with no dangerous call).
 
-**Still open:**
-- **Magma corpus at scale** — build the labeled libraries + map bug `file:line` (DWARF) to
-  sink sites; then the existing harness produces corpus-wide recall@k vs. the learned baselines.
+**Backend improvements driven by Magma (2026-12-02):**
+- ✅ **Library-wrapper recognition** (`enrich._build_danger`) — C libraries wrap the dangerous
+  primitives (`png_malloc→png_malloc_base→malloc`, `png_free→free`); libc-keyed enumeration is
+  blind to them. Two-phase: propagate categories up through thin forwarders (no reuse gate, so
+  a private intermediate doesn't break the chain), then enumerate callsites only of *widely
+  reused* wrappers (fan-in gate for precision). Name-space (unifies PLT thunk + body aliases;
+  degrades to imports-only when stripped). Wrapper sinks are tagged `wrapper_xref`/med/over_approx.
+- ✅ **Exported-API input boundary** (`enrich`, §6.3) — callback-driven parsers call no libc
+  read, leaving `source_reachable` inert; exported functions are now untrusted entries.
+- ✅ **Dictionary**: added `free`/`calloc`/`reallocarray` + `MEM_FREE` category (a double-free
+  can't be a sink if `free` isn't a primitive). `DICT_VERSION`/`RANKING_VERSION` → 2026-12-02.
+
+**Still open (next, in priority order):**
+- **T2 taint in the default ranking** — Magma's decisive result: in a reachable-everywhere
+  library, *structural* signals can't separate the vulnerable `memcpy`/`malloc` from benign
+  siblings (all tie on score); only value-taint does. Apply/approximate `pcode_slice` taint in
+  ranking so modeled bugs rise into top-k (currently rank 7/24/40 of 66). See `docs/MAGMA.md`.
+- **Magma corpus at scale** — remaining 8 targets (~110 bugs; mixed autotools/cmake/Configure
+  builds) through the same `bench/magma/` pipeline for corpus-wide recall@k.
+- **Input-read sink category** — would model PNG003-style in-loop overreads via `png_crc_read`.
 - **`pic` flag** misreports PIE as False (weak heuristic) — cosmetic; `baddr` is correct.
 
 Each phase ships a **demonstrable, runnable increment**. Build order respects dependencies and

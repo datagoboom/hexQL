@@ -11,13 +11,13 @@ value-taint are not yet inputs; they fold in with Phase 3 barriers and the Phase
 
 from __future__ import annotations
 
-RANKING_VERSION = "2026-12-01"
+RANKING_VERSION = "2026-12-02"
 
 # category severity priors
 _CATEGORY = {
     "CMD_EXEC": 30, "CODE_EXEC": 30, "FORMAT_STRING": 25, "MEM_COPY": 25,
-    "DESERIALIZE": 25, "INT_ARITH": 12, "MEM_ALLOC": 10, "PATH": 12,
-    "RAW_SYSCALL": 15, "CRYPTO_WEAK": 10,
+    "DESERIALIZE": 25, "MEM_FREE": 18, "RAW_SYSCALL": 15, "INT_ARITH": 12,
+    "PATH": 12, "MEM_ALLOC": 10, "CRYPTO_WEAK": 10,
 }
 
 WEIGHTS = {

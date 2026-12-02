@@ -1,0 +1,69 @@
+# Magma evaluation — what binocular catches, and where it needs T2
+
+Magma (HexHive) re-inserts real CVEs into real libraries behind `MAGMA_LOG("%MAGMA_BUG%")`
+canaries, giving a source-level ground truth. We map each bug to the **function** its canary
+sits in (the unit binocular triages: it ranks sinks → directs the analyst to a function to
+read), then measure, on real Ghidra-analyzed binaries:
+
+- **modeled / unmodeled** — does the buggy function contain *any* enumerated sink? A function
+  with zero sinks is a *structural* miss binocular cannot flag; we report it, never hide it.
+- **recall@k** — of the buggy functions, how many appear in the top-k of the default
+  (score-descending) ranking, at function granularity (best sink per function).
+
+Methodology and the per-target build/label scripts live in `bench/magma/` (vulnerable build
+at Magma's pinned ref, `-g` shared lib so every function is present and name-mappable;
+canary/fix macros left undefined → vulnerable code; truth = the canary's enclosing function).
+
+## libpng (ref a37d483, 7 bugs)
+
+| Bug | Function | Nature | Modeled? |
+|-----|----------|--------|----------|
+| PNG004 | `png_combine_row` | overflow at a direct `memcpy` | ✅ baseline |
+| PNG005 | `png_read_start_row` | int-overflow → `png_malloc`/`png_calloc` size | ✅ via wrapper |
+| PNG006 | `png_free_data` | double-free via `png_free` | ✅ via wrapper |
+| PNG003 | `png_handle_PLTE` | overread in a palette loop (reads via `png_crc_read`) | ✗ input-read not modeled |
+| PNG001 | `png_check_chunk_length` | integer-limit check, calls nothing dangerous | ✗ ceiling (logic) |
+| PNG002 | `png_safe_execute` | `setjmp`/callback | ✗ ceiling (control-flow) |
+| PNG007 | `png_read_transform_info` | setup logic, leaf | ✗ ceiling (logic) |
+
+### Result
+
+| Configuration | modeled | recall@10 | recall@50 |
+|---------------|:-------:|:---------:|:---------:|
+| Baseline (libc-keyed sinks only) | 1/7 | 0.14 | 0.14 |
+| **+ wrapper recognition** | **3/7** | 0.14 | **0.43** |
+| + exported-API sources | 3/7 | 0.14 | 0.43 (order unchanged) |
+
+### Three findings, in order of what they teach
+
+1. **Wrapper indirection was the dominant fixable miss.** libpng wraps the dangerous
+   primitives in its own forwarders (`png_malloc → png_malloc_base → malloc`,
+   `png_free → png_free_default → free`); keying sinks on libc names alone is blind to the
+   whole library's allocation/free surface. Recognizing reused thin forwarders as effective
+   sinks (`enrich._build_danger`) lifts modeled bugs 1/7 → 3/7. This is general — every C
+   library wraps allocation — not overfit to libpng. (Also required adding `free`/`calloc`
+   to the dictionary: a double-free can't be a sink if `free` isn't a known primitive.)
+
+2. **Structural source-reachability is inert, then non-discriminating.** libpng takes input
+   through a read *callback* (`png_set_read_fn`), not a libc read, so the dictionary found
+   **zero** sources and `source_reachable` was false everywhere — the core VR signal was
+   dead. Treating exported functions as the untrusted boundary (§6.3) turns it on, but now
+   **269/278** sinks are source-reachable: in a library where everything is reachable from
+   the API, the signal is near-universal and the ranking order does not move.
+
+3. **Therefore ranking discrimination requires T2 value-taint.** The three modeled bugs rank
+   7 / 24 / 40 of 66 because every `memcpy` sink ties at one score and every `malloc`/`free`
+   sink ties at another — structurally identical callsites cannot be separated by category,
+   reachability, or canary. Only tracing whether attacker-controlled *data/size* reaches the
+   dangerous argument distinguishes the vulnerable callsite from its benign siblings. That is
+   exactly the per-sink `pcode_slice` / `taint_vex` escalation the architecture provides and
+   the default structural score does not apply at corpus scale (DESIGN_V2 §7, §8.5).
+
+### The honest ceiling
+
+3 of 7 libpng bugs (PNG001/002/007) are integer-limit, `setjmp`, and setup-logic bugs with
+**no dangerous call to enumerate**. No sink-based tool flags these by construction; binocular's
+coverage model must *declare* them uncovered rather than imply a clean function is safe (§6.4).
+A fourth (PNG003) is an in-loop overread reached through an input-read primitive that would
+need an input-read sink category to model. The reachable ceiling for sink-based enumeration on
+this target is thus ~4/7; wrapper recognition reaches 3/7 of it.

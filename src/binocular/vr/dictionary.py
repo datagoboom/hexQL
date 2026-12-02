@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-DICT_VERSION = "2026-12-01"
+DICT_VERSION = "2026-12-02"
 
 
 @dataclass(frozen=True)
@@ -42,8 +42,11 @@ SINKS: dict[str, list[ArgOfInterest]] = {
     "execve":   [ArgOfInterest(1, "path", "CMD_EXEC")],
     "execl":    [ArgOfInterest(1, "path", "CMD_EXEC")],
     "malloc":   [ArgOfInterest(1, "size", "MEM_ALLOC")],
+    "calloc":   [ArgOfInterest(2, "size", "MEM_ALLOC")],
     "realloc":  [ArgOfInterest(2, "size", "MEM_ALLOC")],
+    "reallocarray": [ArgOfInterest(2, "size", "MEM_ALLOC")],
     "alloca":   [ArgOfInterest(1, "size", "MEM_ALLOC")],
+    "free":     [ArgOfInterest(1, "ptr", "MEM_FREE")],
     "mprotect": [ArgOfInterest(3, "prot", "CODE_EXEC")],
     "dlopen":   [ArgOfInterest(1, "path", "CODE_EXEC")],
 }
