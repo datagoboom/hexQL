@@ -24,8 +24,10 @@ class QueryError(ValueError):
 
 
 def _ctx(store: FactStore, sha256: str, escalate: bool, ignore_annotations: bool = False) -> Context:
-    return Context(store, sha256, provider="taint_vex" if escalate else "pcode_slice",
-                   ignore_annotations=ignore_annotations)
+    ctx = Context(store, sha256, provider="taint_vex" if escalate else "pcode_slice",
+                  ignore_annotations=ignore_annotations)
+    ctx.escalate = escalate
+    return ctx
 
 
 def _ignores_annotations(tree) -> bool:

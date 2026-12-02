@@ -11,7 +11,7 @@ value-taint are not yet inputs; they fold in with Phase 3 barriers and the Phase
 
 from __future__ import annotations
 
-RANKING_VERSION = "2026-12-02"
+RANKING_VERSION = "2026-12-02b"
 
 # category severity priors
 _CATEGORY = {
@@ -29,6 +29,11 @@ WEIGHTS = {
     "no_canary": 8,           # containing function lacks a stack canary
     "big_buffer": 7,          # containing function has a >=256B local buffer
     "entry_proximity": 10,    # closeness to an entry (scaled by entry_distance)
+    # T2 taint-assist (§T*): only the sinks escalated by rank_with_taint carry resolved
+    # `tainted`/`guarded`; an undetermined sink gets neither, keeping its structural score.
+    "taint_proven": 30,       # attacker data proven to reach the dangerous arg — the signal
+    "taint_absent": -25,      # proven NOT attacker-controlled (const/untainted) — demote
+    "guarded": -15,           # a bounds/size check dominates the sink — demote
 }
 
 
@@ -44,6 +49,13 @@ def score_sink(sink: dict, func: dict | None) -> int:
     conf = sink.get("confidence")
     s += WEIGHTS["confidence_high"] if conf == "high" else (
         WEIGHTS["confidence_med"] if conf == "med" else 0)
+    tainted = sink.get("tainted")            # tri-state; "undetermined" leaves score untouched
+    if tainted == "tainted":
+        s += WEIGHTS["taint_proven"]
+    elif tainted == "untainted":
+        s += WEIGHTS["taint_absent"]
+    if sink.get("guarded"):
+        s += WEIGHTS["guarded"]
     if func is not None:
         if func.get("canary") is False:
             s += WEIGHTS["no_canary"]

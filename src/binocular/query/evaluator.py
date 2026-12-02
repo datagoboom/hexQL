@@ -337,6 +337,11 @@ def evaluate(query: ast.Query, ctx: Context) -> dict[str, Any]:
         return {"type": "aggregate", "count": len(out_rows), "rows": out_rows,
                 "coverage": getattr(ctx, "coverage", {})}
 
+    # taint-assist ranking (§T*): on an escalated sink query, resolve taint for the top
+    # structural candidates and re-score before ordering (no-op when nothing resolves).
+    if root == "sink" and getattr(ctx, "escalate", False):
+        ctx.rank_with_taint()
+
     order_by = next((c for c in fq.clauses if isinstance(c, ast.OrderBy)), None)
     if order_by is not None:
         keyed = [(_scalar_of(ctx, root, r, order_by.path), r) for r in rows]

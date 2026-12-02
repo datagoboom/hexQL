@@ -22,9 +22,10 @@ class Context:
                  ignore_annotations: bool = False):
         self.sha256 = sha256
         self.provider = provider            # T2 slicer: pcode_slice | taint_vex (§3)
+        self.escalate = False               # set by the engine; drives taint-assist ranking
         self._ignore_annotations = ignore_annotations   # facts-only mode (§9e)
         self._store = store
-        self._slicer = None
+        self._slicers: dict[str, object] = {}   # provider -> slicer (lazy, per provider)
         self._arg_cache: dict[tuple, dict] = {}   # memo: (site, n) -> slice (warm session)
         self._t2_disk: dict | None = None         # durable t2 cache (lazy-loaded)
         self._rows: dict[str, list[dict]] = {}
@@ -174,19 +175,22 @@ class Context:
     def callee_addrs(self, addr: int) -> list[int]:
         return [c["addr"] for c in self._callees.get(addr, [])]
 
-    def sink_arg(self, sink: dict, n: int, field: str):
+    def sink_arg(self, sink: dict, n: int, field: str, provider: str | None = None):
         """Lazy T2 arg provenance (DESIGN_V2 §6). Sliced on first reference, memoized
-        in-process AND durably in the per-binary t2 cache (survives restarts — §3.2)."""
-        key = (sink.get("site"), n, self.provider)
+        in-process AND durably in the per-binary t2 cache (survives restarts — §3.2).
+        `provider` overrides the context default (the taint-assist forces pcode_slice)."""
+        provider = provider or self.provider
+        key = (sink.get("site"), n, provider)
         sl = self._arg_cache.get(key)
         if sl is None:
             # durable cache: served without re-warming Ghidra/angr after a restart
             if self._t2_disk is None:
                 self._t2_disk = self._store.read_t2(self.sha256)
-            dkey = f"{sink.get('site')}:{n}:{self.provider}"
+            dkey = f"{sink.get('site')}:{n}:{provider}"
             sl = self._t2_disk.get(dkey)
             if sl is None:
-                if self._slicer is None:
+                slicer = self._slicers.get(provider)
+                if slicer is None:
                     import os
                     from binocular.vr.slicer import get_slicer
                     summary = self._store.summary(self.sha256)
@@ -194,12 +198,34 @@ class Context:
                     adapter = os.environ.get("BINOCULAR_ADAPTER", "mock").lower()
                     binrows = self._rows.get("binary") or [{}]
                     baddr = binrows[0].get("baddr", 0) or 0
-                    self._slicer = get_slicer(self.provider, path, adapter, baddr)
-                sl = self._slicer.slice_arg(sink, n)
+                    slicer = get_slicer(provider, path, adapter, baddr)
+                    self._slicers[provider] = slicer
+                sl = slicer.slice_arg(sink, n)
                 self._t2_disk[dkey] = sl
                 self._store.write_t2(self.sha256, self._t2_disk)   # write-through
             self._arg_cache[key] = sl
         return sl.get(field)
+
+    def rank_with_taint(self, topn: int | None = None, provider: str = "pcode_slice") -> int:
+        """T2 taint-assist ranking (§T*): escalate the top-N structurally-ranked sinks via a
+        cheap intraprocedural slice, fold resolved `tainted`/`guarded` into the score, re-rank.
+        Only the escalated sinks change; `undetermined` ones keep their structural score.
+        Returns how many sinks actually had a signal resolve. Idempotent per session."""
+        import os
+        from binocular.vr.ranking import score_sink
+        if topn is None:
+            topn = int(os.environ.get("BINOCULAR_RANK_TAINT_TOPN", "48"))
+        sinks = self._rows.get("sink", [])
+        ordered = sorted(sinks, key=lambda r: r.get("score", 0), reverse=True)
+        resolved = 0
+        for sk in ordered[:topn]:
+            n = sk.get("arg_of_interest") or 1
+            sk["tainted"] = self.sink_arg(sk, n, "tainted", provider=provider)
+            sk["guarded"] = bool(self.sink_arg(sk, n, "guarded", provider=provider))
+            sk["score"] = score_sink(sk, self._func_by_addr.get(sk.get("function")))
+            if sk["tainted"] in ("tainted", "untainted") or sk["guarded"]:
+                resolved += 1
+        return resolved
 
     def func_label(self, addr: int) -> str:
         f = self._func_by_addr.get(addr)
