@@ -74,7 +74,7 @@ If the image build fails at the Ghidra download, pass a current public `.zip` UR
 function.name:main                         sink.category:MEM_COPY source_reachable
 sink                                        # all sinks, default = triage-score order
 sink.api ~ "alloc"                          annotation.text ~ "overflow"
-chain from (source) -> (sink) maxhops 6     not sink.function.annotations     # the frontier
+chain (source) -> (sink) maxhops 6          not sink.function.annotations     # the frontier
 sink ignore annotations                     # facts-only: drop the inference layer
 ```
 

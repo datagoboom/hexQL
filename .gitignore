@@ -10,4 +10,5 @@ __pycache__/
 vendor/
 *.t2.json
 
-.claude/
+.claude/*
+!.claude/skills/
