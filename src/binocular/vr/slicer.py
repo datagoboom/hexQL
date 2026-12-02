@@ -47,6 +47,7 @@ class MockSlicer:
             "origin": origin,
             # a constant is provably untainted; otherwise a local slice can't say
             "tainted": "untainted" if const else "undetermined",
+            "guarded": False,
             "method": self.method,
             "confidence": "high" if const else "low",
             "bias": "under_approx",
@@ -72,7 +73,8 @@ class MockTaintVex:
         return r
 
 
-def get_slicer(provider: str, binary_path: str | None = None, adapter: str = "mock") -> Slicer:
+def get_slicer(provider: str, binary_path: str | None = None, adapter: str = "mock",
+               baddr: int = 0) -> Slicer:
     """Pick the T2 value provider.
 
     On the Ghidra backend, `pcode_slice` is the REAL high-p-code slicer; `taint_vex` is still
@@ -86,7 +88,7 @@ def get_slicer(provider: str, binary_path: str | None = None, adapter: str = "mo
         if provider == "taint_vex":
             try:
                 from binocular.spine.angr_taint import AngrTaintVex
-                return AngrTaintVex(binary_path)      # real interprocedural taint
+                return AngrTaintVex(binary_path, ghidra_base=baddr)   # real interproc taint
             except Exception:
                 pass                                   # angr unavailable -> mock
     if provider == "taint_vex":

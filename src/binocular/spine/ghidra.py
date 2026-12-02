@@ -85,6 +85,7 @@ class GhidraSpineAdapter(SpineAdapter):
             bits=int(lang.getLanguageDescription().getSize()),
             endian="big" if lang.isBigEndian() else "little", stripped=bool(stripped),
             canary=canary, fortify=fortify, pic=pic,
+            baddr=_u64(program.getImageBase().getOffset()),
             # nx / relro / signed / entropy / overlay: deeper ELF-header pass (later phase)
         )
 

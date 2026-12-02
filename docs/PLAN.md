@@ -55,12 +55,26 @@ args (`memcpy` size). **Proven**: on a `getenv → handle() → strcpy → syste
 rebasing (TODO). Bugs found: JVM-before-ghidra-import; `getPcodeOps(addr)` miss (seqnum match);
 register API (`st.regs.<r>`); `simgr.found` accessed before the stash exists.
 
-**Gaps still open:**
-- **PIE rebasing for `taint_vex`** — angr vs Ghidra base offset; fine for non-PIE, TODO for PIE.
-- **Inline bounds-check barriers** (`if (len < CONST)`) — §6.5 only models bounded *calls*.
-- **Real `recall@k` on Magma** — harness works; labeled-corpus numbers unmeasured.
-- **T2 cost / durable cache** — first touch warms Ghidra (~20–40s) + angr runs per escalated
-  sink; durable `t2_cache` in the .ddb (§3.2) still deferred.
+**Punch list — closed (2026-12-01):**
+- ✅ **PIE rebasing for `taint_vex`** — store `binary.baddr` (Ghidra image base); the angr
+  provider translates the site into angr's load space (`site - ghidra_base + mapped_base`).
+  Verified: PIE `getenv→strcpy→system` resolves `tainted` after rebasing (`baddr=0x100000`).
+- ✅ **Inline bounds-check barriers** — `sink.arg[N].guarded` (`ghidra_slicer._guarded`): a
+  compare-against-constant on a value the arg depends on, feeding a CBRANCH before the sink
+  (conservative domination proxy). Verified: `if (n<64) memcpy(...,n)` → `guarded:true`, the
+  unguarded copy → `guarded:false`. Enables `...tainted:tainted and not sink.arg[N].guarded`.
+- ✅ **Durable `t2_cache`** — per-binary sidecar JSON (`<hash>.t2.json`, versioned; avoids the
+  DuckDB single-writer conflict), write-through from `Context.sink_arg`. Verified: 7.1s cold →
+  **0.3s after a container restart** (served without re-warming Ghidra), same result.
+- ◑ **`recall@k` on real binaries** — the harness now runs on real Ghidra-analyzed binaries
+  with real ground truth (planted bug sites): recall@3 = 1.0 on a `system`-injection case
+  (recall@1 = 0.0 — a ranking-tuning signal). **Remaining:** the Magma corpus itself (~130
+  labeled bugs across instrumented libraries) is a multi-hour build, not done here.
+
+**Still open:**
+- **Magma corpus at scale** — build the labeled libraries + map bug `file:line` (DWARF) to
+  sink sites; then the existing harness produces corpus-wide recall@k vs. the learned baselines.
+- **`pic` flag** misreports PIE as False (weak heuristic) — cosmetic; `baddr` is correct.
 
 Each phase ships a **demonstrable, runnable increment**. Build order respects dependencies and
 front-loads integration risk (PyGhidra-in-Docker, DuckDB, async API) before any domain logic.

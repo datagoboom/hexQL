@@ -122,8 +122,66 @@ class GhidraPcodeSlicer:
         else:
             tainted = _taint(argvn, prog, PcodeOp, set(), 0)
             conf = "med"
+        guarded = _guarded(argvn, hf, PcodeOp, site)
         return {"const": const, "value": val, "origin": origin, "tainted": tainted,
+                "guarded": guarded,
                 "method": "pcode_slice", "confidence": conf, "bias": "under_approx"}
+
+
+# comparison opcodes that constitute a bounds check
+def _cmp_opcodes(PcodeOp):
+    return {PcodeOp.INT_LESS, PcodeOp.INT_SLESS, PcodeOp.INT_LESSEQUAL,
+            PcodeOp.INT_SLESSEQUAL, PcodeOp.INT_EQUAL, PcodeOp.INT_NOTEQUAL}
+
+
+def _ancestors(vn, PcodeOp, seen, depth):
+    """Varnode ids the arg (transitively) depends on — the backward slice set."""
+    if vn is None or depth > 64:
+        return
+    k = vn.getUniqueId() if hasattr(vn, "getUniqueId") else id(vn)
+    if k in seen:
+        return
+    seen.add(k)
+    d = vn.getDef()
+    if d is not None:
+        for i in range(d.getNumInputs()):
+            _ancestors(d.getInput(i), PcodeOp, seen, depth + 1)
+
+
+def _guarded(argvn, hf, PcodeOp, site) -> bool:
+    """Inline bounds check (§6.5): a compare-against-constant on a value the arg depends on,
+    feeding a CBRANCH that occurs before the sink. Conservative proxy for domination (the
+    guard lexically precedes the call), so e.g. `if (len < 0x400) memcpy(..., len)` is caught.
+    """
+    try:
+        argset: set = set()
+        _ancestors(argvn, PcodeOp, argset, 0)
+        cmps = _cmp_opcodes(PcodeOp)
+        ops = hf.getPcodeOps()
+        while ops.hasNext():
+            op = ops.next()
+            if op.getOpcode() != PcodeOp.CBRANCH:
+                continue
+            if int(op.getSeqnum().getTarget().getOffset()) > site:
+                continue                     # guard must precede the sink
+            cond = op.getInput(1)
+            cdef = cond.getDef() if cond is not None else None
+            if cdef is None or cdef.getOpcode() not in cmps:
+                continue
+            ins = [cdef.getInput(i) for i in range(cdef.getNumInputs())]
+            has_const = any(v is not None and v.isConstant() for v in ins)
+            touches_arg = False
+            for v in ins:
+                s: set = set()
+                _ancestors(v, PcodeOp, s, 0)
+                if s & argset:
+                    touches_arg = True
+                    break
+            if has_const and touches_arg:
+                return True
+        return False
+    except Exception:
+        return False
 
 
 def _classify(vn, PcodeOp, depth):

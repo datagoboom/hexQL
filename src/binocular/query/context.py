@@ -23,6 +23,7 @@ class Context:
         self._store = store
         self._slicer = None
         self._arg_cache: dict[tuple, dict] = {}   # memo: (site, n) -> slice (warm session)
+        self._t2_disk: dict | None = None         # durable t2 cache (lazy-loaded)
         self._rows: dict[str, list[dict]] = {}
         for root, ent in ENTITIES.items():
             if root in _COMPUTED:
@@ -128,18 +129,29 @@ class Context:
         return [c["addr"] for c in self._callees.get(addr, [])]
 
     def sink_arg(self, sink: dict, n: int, field: str):
-        """Lazy T2 arg provenance (DESIGN_V2 §6). Sliced on first reference, memoized."""
+        """Lazy T2 arg provenance (DESIGN_V2 §6). Sliced on first reference, memoized
+        in-process AND durably in the per-binary t2 cache (survives restarts — §3.2)."""
         key = (sink.get("site"), n, self.provider)
         sl = self._arg_cache.get(key)
         if sl is None:
-            if self._slicer is None:
-                import os
-                from binocular.vr.slicer import get_slicer
-                summary = self._store.summary(self.sha256)
-                path = summary.path if summary else None
-                adapter = os.environ.get("BINOCULAR_ADAPTER", "mock").lower()
-                self._slicer = get_slicer(self.provider, path, adapter)
-            sl = self._slicer.slice_arg(sink, n)
+            # durable cache: served without re-warming Ghidra/angr after a restart
+            if self._t2_disk is None:
+                self._t2_disk = self._store.read_t2(self.sha256)
+            dkey = f"{sink.get('site')}:{n}:{self.provider}"
+            sl = self._t2_disk.get(dkey)
+            if sl is None:
+                if self._slicer is None:
+                    import os
+                    from binocular.vr.slicer import get_slicer
+                    summary = self._store.summary(self.sha256)
+                    path = summary.path if summary else None
+                    adapter = os.environ.get("BINOCULAR_ADAPTER", "mock").lower()
+                    binrows = self._rows.get("binary") or [{}]
+                    baddr = binrows[0].get("baddr", 0) or 0
+                    self._slicer = get_slicer(self.provider, path, adapter, baddr)
+                sl = self._slicer.slice_arg(sink, n)
+                self._t2_disk[dkey] = sl
+                self._store.write_t2(self.sha256, self._t2_disk)   # write-through
             self._arg_cache[key] = sl
         return sl.get(field)
 

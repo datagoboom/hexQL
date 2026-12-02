@@ -8,3 +8,4 @@ __pycache__/
 /store/
 /inbox/
 vendor/
+*.t2.json

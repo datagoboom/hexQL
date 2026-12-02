@@ -41,6 +41,7 @@ class BinaryInfo:
     signed: bool = False
     entropy: float = 0.0
     has_overlay: bool = False
+    baddr: int = 0          # image base (for cross-engine address rebasing, §4.4)
 
 
 @dataclass(frozen=True)

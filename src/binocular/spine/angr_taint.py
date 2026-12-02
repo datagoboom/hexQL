@@ -84,8 +84,9 @@ def _tainted(ast) -> bool:
 class AngrTaintVex:
     method = "taint_vex"
 
-    def __init__(self, binary_path: str):
+    def __init__(self, binary_path: str, ghidra_base: int = 0):
         self.path = binary_path
+        self.ghidra_base = ghidra_base
 
     def slice_arg(self, sink: dict, n: int) -> dict:
         try:
@@ -98,6 +99,9 @@ class AngrTaintVex:
         if site is None or n < 1 or n > len(_ARG_REGS):
             return _undet("badargs")
         proj = _project(self.path)
+        # rebase the Ghidra site address into angr's address space (PIE: bases differ)
+        angr_base = proj.loader.main_object.mapped_base
+        site = site - self.ghidra_base + angr_base
 
         state = proj.factory.full_init_state()
         simgr = proj.factory.simulation_manager(state)

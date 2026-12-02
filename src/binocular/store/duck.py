@@ -14,7 +14,7 @@ import duckdb
 
 from binocular.spine.adapter import Entities
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # DDL per table. Keep column order in sync with `_rows` below.
 _DDL = """
@@ -22,7 +22,7 @@ CREATE TABLE bininfo (
     schema_version INTEGER, sha256 VARCHAR, path VARCHAR, format VARCHAR, arch VARCHAR,
     bits INTEGER, endian VARCHAR, stripped BOOLEAN, static BOOLEAN, pic BOOLEAN,
     nx BOOLEAN, canary BOOLEAN, relro VARCHAR, fortify BOOLEAN, signed BOOLEAN,
-    entropy DOUBLE, has_overlay BOOLEAN, function_count INTEGER
+    entropy DOUBLE, has_overlay BOOLEAN, baddr UBIGINT, function_count INTEGER
 );
 CREATE TABLE functions (
     addr UBIGINT, name VARCHAR, size UBIGINT, nargs INTEGER, nlocals INTEGER,
@@ -62,7 +62,7 @@ def _rows(e: Entities) -> dict[str, list[tuple]]:
     return {
         "bininfo": [(SCHEMA_VERSION, b.sha256, b.path, b.format, b.arch, b.bits, b.endian,
                      b.stripped, b.static, b.pic, b.nx, b.canary, b.relro, b.fortify,
-                     b.signed, b.entropy, b.has_overlay, len(e.functions))],
+                     b.signed, b.entropy, b.has_overlay, b.baddr, len(e.functions))],
         "functions": [(f.addr, f.name, f.size, f.nargs, f.nlocals, f.nblocks, f.edges,
                        f.complexity, f.stackframe, f.maxbuf, f.indirect_calls, f.variadic,
                        f.recursive, f.has_loop, f.canary, f.is_entry) for f in e.functions],
@@ -143,6 +143,31 @@ class FactStore:
         finally:
             con.close()
         return StoredBinary(*row) if row else None
+
+    # -- durable T2 cache (sidecar JSON; avoids DuckDB single-writer on the main file) ------
+
+    def _t2_path(self, sha256: str) -> str:
+        return os.path.join(self.store_dir, f"{sha256}.t2.json")
+
+    def read_t2(self, sha256: str) -> dict:
+        p = self._t2_path(sha256)
+        if not os.path.exists(p):
+            return {}
+        try:
+            import json
+            with open(p) as fh:
+                d = json.load(fh)
+            return d.get("entries", {}) if d.get("ver") == SCHEMA_VERSION else {}
+        except Exception:
+            return {}
+
+    def write_t2(self, sha256: str, entries: dict) -> None:
+        import json
+        p = self._t2_path(sha256)
+        tmp = p + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump({"ver": SCHEMA_VERSION, "entries": entries}, fh)
+        os.replace(tmp, p)
 
     def load_rows(self, sha256: str, table: str) -> list[dict]:
         con = self.open(sha256)

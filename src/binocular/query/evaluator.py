@@ -175,7 +175,7 @@ def _resolve(ctx: Context, return_root: str, row: dict, path: ast.Path):
             n = segs[i + 1].i
             vf = segs[i + 2].name
             kind = {"const": "bool", "value": "int", "origin": "enum",
-                    "tainted": "enum"}.get(vf)
+                    "tainted": "enum", "guarded": "bool"}.get(vf)
             if kind is None:
                 raise EvalError(f"unknown arg field {vf!r}")
             return ("scalars", kind, [ctx.sink_arg(r, n, vf) for r in cur_rows])
