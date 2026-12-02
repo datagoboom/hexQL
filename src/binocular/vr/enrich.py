@@ -13,7 +13,7 @@ import bisect
 from collections import defaultdict
 from typing import Any
 
-from binocular.vr.dictionary import DICT_VERSION, SINKS, SOURCES, is_dangerous
+from binocular.vr.dictionary import ArgOfInterest, DICT_VERSION, SINKS, SOURCES, is_dangerous
 
 # structural barrier/sanitizer APIs (§6.5): a length-bounded call on the path is a
 # candidate barrier. Detection under-approximates (can miss a custom check).
@@ -40,7 +40,22 @@ def _containing(addrs: list[int], by_addr: dict[int, dict], site: int) -> dict |
     return None
 
 
-def _build_danger(edges_name, fanin_name, blocks_name):
+def _remap_arg(aoi, shift: int, wrapper_argc: int):
+    """Shift a forwarded arg index by how many context params the wrapper prepends
+    (wrapper.nargs - callee.nargs), the common library convention (png_malloc(png_ptr,size)
+    -> malloc(size): size is arg 1 in malloc, arg 2 in the wrapper). Over-approximate — a
+    reordering wrapper isn't captured — consistent with the wrapper sink's over_approx tag."""
+    if shift == 0:
+        return aoi
+    n = aoi.n + shift
+    if wrapper_argc > 0:
+        n = max(1, min(n, wrapper_argc))
+    else:
+        n = max(1, n)
+    return ArgOfInterest(n, aoi.meaning, aoi.category, aoi.unbounded)
+
+
+def _build_danger(edges_name, fanin_name, blocks_name, nargs_name):
     """Effective dangerous-function map in NAME space: name -> [ArgOfInterest].
 
     Name space, not address space, because a PIE/shared object splits each function into a
@@ -59,7 +74,17 @@ def _build_danger(edges_name, fanin_name, blocks_name):
         wrapper (png_free, called everywhere) from an incidental thin function that happens
         to call one dangerous API once (which should not turn all its callers into sinks).
 
+    Wrapper args are REMAPPED through the forwarder chain (see _remap_arg), so a wrapper
+    sink's arg_of_interest points at the wrapper's own dangerous parameter, not the
+    primitive's — which is what T2 then slices.
+
     Returns (danger_names, wrapper_names); wrapper_names are recognized non-primitive sinks."""
+    # argc per name: a wrapper's from the fact rows; a primitive's from its max dictionary arg
+    prim_argc = {n: max(a.n for a in specs) for n, specs in SINKS.items()}
+
+    def argc(name: str) -> int:
+        return nargs_name.get(name, 0) or prim_argc.get(name, 0)
+
     reach: dict[str, list] = {name: list(specs) for name, specs in SINKS.items()}
     for _ in range(_WRAPPER_MAX_HOPS):
         changed = False
@@ -68,12 +93,15 @@ def _build_danger(edges_name, fanin_name, blocks_name):
                 continue
             if blocks_name.get(name, 0) > _WRAPPER_MAX_BLOCKS:
                 continue  # a thin forwarder, not a large consumer that merely calls one
+            w_argc = argc(name)
             inherited, seen = [], set()
             for callee in callees:  # union categories from dangerous callees
+                c_argc = argc(callee)
+                shift = (w_argc - c_argc) if (w_argc and c_argc) else 0
                 for aoi in reach.get(callee, ()):
                     if aoi.category not in seen:
                         seen.add(aoi.category)
-                        inherited.append(aoi)
+                        inherited.append(_remap_arg(aoi, shift, w_argc))
             if inherited:
                 reach[name] = inherited
                 changed = True
@@ -118,9 +146,11 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
     edges_name: dict[str, set[str]] = defaultdict(set)
     fanin_pairs: dict[str, set[str]] = defaultdict(set)   # callee -> {caller names} (distinct)
     blocks_name: dict[str, int] = defaultdict(int)
+    nargs_name: dict[str, int] = defaultdict(int)
     for f in funcs:
         if f.get("name"):
             blocks_name[f["name"]] = max(blocks_name[f["name"]], int(f.get("nblocks") or 0))
+            nargs_name[f["name"]] = max(nargs_name[f["name"]], int(f.get("nargs") or 0))
     for x in xrefs:
         if x["type"] != "call":
             continue
@@ -135,7 +165,7 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
     fanin_name = {n: len(callers) for n, callers in fanin_pairs.items()}
 
     # effective dangerous functions = dictionary primitives ∪ identified library wrappers
-    danger, wrappers = _build_danger(edges_name, fanin_name, blocks_name)
+    danger, wrappers = _build_danger(edges_name, fanin_name, blocks_name, nargs_name)
 
     sinks: list[dict] = []
     sources: list[dict] = []
