@@ -62,3 +62,18 @@ def test_default_query_unaffected(store_sha):
     a = [it["label"] for it in run_query(store, sha, "sink")["items"]]
     b = [it["label"] for it in run_query(store, sha, "sink")["items"]]
     assert a == b
+
+
+def test_cached_taint_is_sticky(store_sha):
+    # taint resolved once (persisted in the durable T2 cache) shows on EVERY later query,
+    # not only under escalate (dogfooding #1).
+    store, sha = store_sha
+    sink = run_query(store, sha, "sink")["items"][-1]   # lowest-scored: headroom for the boost
+    site, aoi = sink["refs"]["addr"], sink["fields"]["arg_of_interest"] or 1
+    before = sink["fields"]["score"]
+    store.write_t2(sha, {f"{site}:{aoi}:pcode_slice":
+                         {"tainted": "tainted", "guarded": False, "const": False}})
+    again = next(it for it in run_query(store, sha, "sink")["items"]   # plain query, no escalate
+                 if it["refs"]["addr"] == site)
+    assert again["fields"]["tainted"] == "tainted"
+    assert again["fields"]["score"] > before

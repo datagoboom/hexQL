@@ -78,8 +78,32 @@ class Context:
                 self._sources_by_func[sr["function"]].append(sr)
 
         self._rank_sinks()
+        self._apply_cached_taint()
         self._load_annotations()
         self._mark_reviewed()
+
+    # the ranking taint-assist always slices with pcode_slice (cheap), so cached taint is
+    # keyed by that provider regardless of the query's escalate provider
+    _RANK_PROVIDER = "pcode_slice"
+
+    def _apply_cached_taint(self) -> None:
+        """Make resolved taint STICKY (dogfooding §1): if a sink's arg taint was ever
+        computed (it lives in the durable T2 cache), fold it into the sink's tainted/guarded
+        + score at every load — not only when `escalate` re-runs the slicer. Pure cache read,
+        no Ghidra. Keeps taint state consistent across escalated and plain queries."""
+        from binocular.vr.ranking import score_sink
+        if self._t2_disk is None:
+            self._t2_disk = self._store.read_t2(self.sha256)
+        cache = self._t2_disk or {}
+        if not cache:
+            return
+        for sk in self._rows.get("sink", []):
+            n = sk.get("arg_of_interest") or 1
+            sl = cache.get(f"{sk.get('site')}:{n}:{self._RANK_PROVIDER}")
+            if sl:
+                sk["tainted"] = sl.get("tainted", sk.get("tainted"))
+                sk["guarded"] = bool(sl.get("guarded"))
+                sk["score"] = score_sink(sk, self._func_by_addr.get(sk.get("function")))
 
     def _load_annotations(self) -> None:
         """The inference layer (Phase 9): judgments from the AnnotationStore, keyed to the
@@ -206,13 +230,14 @@ class Context:
             self._arg_cache[key] = sl
         return sl.get(field)
 
-    def rank_with_taint(self, topn: int | None = None, provider: str = "pcode_slice") -> int:
+    def rank_with_taint(self, topn: int | None = None, provider: str | None = None) -> int:
         """T2 taint-assist ranking (§T*): escalate the top-N structurally-ranked sinks via a
         cheap intraprocedural slice, fold resolved `tainted`/`guarded` into the score, re-rank.
         Only the escalated sinks change; `undetermined` ones keep their structural score.
         Returns how many sinks actually had a signal resolve. Idempotent per session."""
         import os
         from binocular.vr.ranking import score_sink
+        provider = provider or self._RANK_PROVIDER
         if topn is None:
             topn = int(os.environ.get("BINOCULAR_RANK_TAINT_TOPN", "48"))
         sinks = self._rows.get("sink", [])
