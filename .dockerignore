@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.git/
+docs/
+store/
+inbox/
+*.ddb
+.pytest_cache/

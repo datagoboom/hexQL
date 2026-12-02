@@ -1,0 +1,187 @@
+"""Warm Context — entities loaded from DuckDB + the in-memory call graph (DESIGN_V2 §3.2).
+
+Graph-derived function facts (`reachable`, `entry_distance`) are computed here from the
+call graph rather than stored, keeping the fact file lean. Graph traversal runs in memory.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict, deque
+
+from binocular.query.schema import ENTITIES, resolve_root
+from binocular.store import FactStore
+from binocular.vr import enrich
+
+# roots that are computed (vr.enrich), not backed by a stored table
+_COMPUTED = {"sink", "source", "coverage"}
+
+
+class Context:
+    def __init__(self, store: FactStore, sha256: str, provider: str = "pcode_slice"):
+        self.sha256 = sha256
+        self.provider = provider            # T2 slicer: pcode_slice | taint_vex (§3)
+        self._store = store
+        self._slicer = None
+        self._arg_cache: dict[tuple, dict] = {}   # memo: (site, n) -> slice (warm session)
+        self._rows: dict[str, list[dict]] = {}
+        for root, ent in ENTITIES.items():
+            if root in _COMPUTED:
+                self._rows[root] = []
+                continue
+            try:
+                self._rows[root] = store.load_rows(sha256, ent.table)
+            except Exception:
+                self._rows[root] = []
+
+        funcs = self._rows.get("function", [])
+        calls = self._rows.get("call", [])
+        self._func_by_addr = {r["addr"]: r for r in funcs}
+
+        self._callees: dict[int, list[dict]] = defaultdict(list)
+        self._callers: dict[int, list[dict]] = defaultdict(list)
+        for c in calls:
+            caller, callee = c["caller"], c["callee"]
+            if callee in self._func_by_addr:
+                self._callees[caller].append(self._func_by_addr[callee])
+            if caller in self._func_by_addr:
+                self._callers[callee].append(self._func_by_addr[caller])
+
+        self._blocks_by_func: dict[int, list[dict]] = defaultdict(list)
+        for b in self._rows.get("block", []):
+            self._blocks_by_func[b["func"]].append(b)
+        self._vars_by_func: dict[int, list[dict]] = defaultdict(list)
+        for v in self._rows.get("var", []):
+            self._vars_by_func[v["func"]].append(v)
+
+        self._compute_reachability(funcs)
+
+        # VR enrichment: sinks/sources/coverage + import.dangerous/callsites (§6).
+        binfo = self._rows.get("binary") or [{}]
+        enriched = enrich(self._rows, binfo[0])
+        self._rows["sink"] = enriched["sink"]
+        self._rows["source"] = enriched["source"]
+        self._rows["coverage"] = enriched["coverage"]
+        self.coverage = enriched["coverage"][0] if enriched["coverage"] else {}
+
+        self._sinks_by_func: dict[int, list[dict]] = defaultdict(list)
+        for sk in self._rows["sink"]:
+            if sk["function"] is not None:
+                self._sinks_by_func[sk["function"]].append(sk)
+        self._sources_by_func: dict[int, list[dict]] = defaultdict(list)
+        for sr in self._rows["source"]:
+            if sr["function"] is not None:
+                self._sources_by_func[sr["function"]].append(sr)
+
+        self._rank_sinks()
+
+    def _rank_sinks(self) -> None:
+        """Annotate sinks with source_reachable + the default triage score (§8.5)."""
+        from binocular.vr.ranking import score_sink
+
+        # functions reachable from any source-bearing function (structural taint reach)
+        src_funcs = {s["function"] for s in self._rows["source"] if s["function"] is not None}
+        reach: set[int] = set(src_funcs)
+        dq = deque(src_funcs)
+        while dq:
+            a = dq.popleft()
+            for ca in self.callee_addrs(a):
+                if ca not in reach:
+                    reach.add(ca)
+                    dq.append(ca)
+        for sk in self._rows["sink"]:
+            sk["source_reachable"] = sk["function"] in reach
+            sk["score"] = score_sink(sk, self._func_by_addr.get(sk["function"]))
+
+    def _compute_reachability(self, funcs: list[dict]) -> None:
+        """BFS over the callee graph from the consumer-reachable surface (DESIGN_V2 §4.4).
+
+        Seeds = entry functions ∪ exported functions ∪ call-graph roots (no callers).
+        Roots matter because the static call graph often lacks the entry→main edge (main is
+        passed to __libc_start_main as a pointer), so seeding only from `_start` would mark
+        almost nothing reachable. main surfaces as a root and anchors the real surface.
+        """
+        func_addrs = {f["addr"] for f in funcs}
+        seeds: set[int] = {f["addr"] for f in funcs if f.get("is_entry")}
+        seeds |= {e["addr"] for e in self._rows.get("export", []) if e["addr"] in func_addrs}
+        seeds |= {f["addr"] for f in funcs if not self._callers.get(f["addr"])}
+        dist: dict[int, int] = {}
+        dq = deque()
+        for a in seeds:
+            dist[a] = 0
+            dq.append(a)
+        while dq:
+            a = dq.popleft()
+            for callee in self._callees.get(a, []):
+                ca = callee["addr"]
+                if ca not in dist:
+                    dist[ca] = dist[a] + 1
+                    dq.append(ca)
+        for f in funcs:
+            d = dist.get(f["addr"])
+            f["reachable"] = d is not None
+            f["entry_distance"] = d
+
+    def rows(self, root: str) -> list[dict]:
+        return self._rows.get(resolve_root(root), [])
+
+    def callee_addrs(self, addr: int) -> list[int]:
+        return [c["addr"] for c in self._callees.get(addr, [])]
+
+    def sink_arg(self, sink: dict, n: int, field: str):
+        """Lazy T2 arg provenance (DESIGN_V2 §6). Sliced on first reference, memoized."""
+        key = (sink.get("site"), n, self.provider)
+        sl = self._arg_cache.get(key)
+        if sl is None:
+            if self._slicer is None:
+                import os
+                from binocular.vr.slicer import get_slicer
+                summary = self._store.summary(self.sha256)
+                path = summary.path if summary else None
+                adapter = os.environ.get("BINOCULAR_ADAPTER", "mock").lower()
+                self._slicer = get_slicer(self.provider, path, adapter)
+            sl = self._slicer.slice_arg(sink, n)
+            self._arg_cache[key] = sl
+        return sl.get(field)
+
+    def func_label(self, addr: int) -> str:
+        f = self._func_by_addr.get(addr)
+        name = f.get("name") if f else None
+        return name if name else f"fcn.{addr:08x}"
+
+    def function_at(self, addr: int) -> dict | None:
+        """The function whose body contains `addr` (for read-back)."""
+        best = None
+        for f in self._rows.get("function", []):
+            if f["addr"] <= addr < f["addr"] + (f.get("size") or 0):
+                best = f
+        return best
+
+    def blocks_of(self, func_addr: int) -> list[dict]:
+        return self._blocks_by_func.get(func_addr, [])
+
+    def sinks_in(self, func_addr: int) -> list[dict]:
+        return self._sinks_by_func.get(func_addr, [])
+
+    def source_funcs(self) -> set[int]:
+        return {s["function"] for s in self._rows.get("source", []) if s["function"] is not None}
+
+    def expand(self, root: str, relation: str, row: dict) -> list[dict]:
+        if root == "function":
+            if relation == "callees":
+                return self._callees.get(row["addr"], [])
+            if relation == "callers":
+                return self._callers.get(row["addr"], [])
+            if relation == "blocks":
+                return self._blocks_by_func.get(row["addr"], [])
+            if relation == "vars":
+                return self._vars_by_func.get(row["addr"], [])
+            if relation == "sinks":
+                return self._sinks_by_func.get(row["addr"], [])
+            if relation == "sources":
+                return self._sources_by_func.get(row["addr"], [])
+        if root in ("sink", "source") and relation == "function":
+            f = self._func_by_addr.get(row.get("function"))
+            return [f] if f else []
+        if root == "binary" and relation == "sink_coverage":
+            return self._rows.get("coverage", [])
+        return []

@@ -1,0 +1,19 @@
+# Single-user localhost deployment (DESIGN_V2 §3.3).
+# Port is bound to 127.0.0.1 only — see the "networked step-up" note before exposing it.
+services:
+  binocular:
+    build:
+      context: .
+      # Ghidra is vendored: fetch vendor/ghidra.zip on the host first (see Dockerfile header).
+    image: binocular:latest
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./inbox:/inbox          # drop binaries here
+      - binocular-store:/store  # persistent fact store (survives restarts)
+    environment:
+      BINOCULAR_ADAPTER: ghidra
+      BINOCULAR_MAX_WORKERS: "2"
+
+volumes:
+  binocular-store:
