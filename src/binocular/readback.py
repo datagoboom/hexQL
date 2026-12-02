@@ -118,7 +118,8 @@ def _ghidra_render(store, sha256, addr, level, length=64) -> dict:
 
     pyghidra.start()
     summary = store.summary(sha256)
-    with pyghidra.open_program(summary.path, analyze=True) as flat_api:
+    # the `bytes` rung reads raw memory — no analysis needed, so skip it (fast path)
+    with pyghidra.open_program(summary.path, analyze=(level != "bytes")) as flat_api:
         program = flat_api.getCurrentProgram()
         space = program.getAddressFactory().getDefaultAddressSpace()
         a = space.getAddress(addr)
