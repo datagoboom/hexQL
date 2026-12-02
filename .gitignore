@@ -9,3 +9,5 @@ __pycache__/
 /inbox/
 vendor/
 *.t2.json
+
+.claude/
