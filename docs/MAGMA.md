@@ -59,7 +59,36 @@ canary/fix macros left undefined → vulnerable code; truth = the canary's enclo
    exactly the per-sink `pcode_slice` / `taint_vex` escalation the architecture provides and
    the default structural score does not apply at corpus scale (DESIGN_V2 §7, §8.5).
 
-### The honest ceiling
+### Breadth: libtiff (ref c145a6c, 13 bugs) — does any of this transfer?
+
+A second, independently-authored target, run through the same pipeline with **nothing tuned
+to it** — the test of whether the libpng work generalizes or was fitted.
+
+```
+1056 functions, 1746 sinks, coverage=full
+modeled buggy functions: 9/13  (9 of the 11 recoverable; 2 are static + inlined at -O1)
+recall@k (over ranked sinks): 0 at every k — modeled bugs rank 54, 657, 1042 … 1480
+```
+
+Two things transfer cleanly:
+
+- **Modeling generalizes.** 9 of 11 recoverable buggy functions contain an enumerated sink —
+  an 82% modeling rate on code the heuristics never saw. Wrapper recognition found libtiff's
+  own allocators without any libtiff-specific tuning. The capability is structural, not fitted
+  (see also `bench/wrappers/`, which validates the wrapper constants on synthetic code with
+  known ground truth).
+- **The ranking ceiling is consistent, not a libpng artifact.** recall@k ≈ 0 for the same
+  reason: memory-corruption bugs in a large parser produce thousands of structurally-identical
+  sinks, and their taint is interprocedural-through-memory (undetermined to pcode_slice). The
+  bugs are *found* (modeled) but not *surfaced* (ranked) — the same split as libpng.
+
+Net across both libraries: binocular's **honest sink inventory + coverage** is the transferable
+product; **auto-ranking memory-corruption parser bugs** is the consistent limit, addressable
+only by interprocedural taint (T-c) or by the agent filtering + reading, which the workbench
+loop supports. The 2 inlined-away functions are an honest `-O1` coverage note: inlining erases
+the symbol, so the containing function (e.g. `TIFFReadDirectory`) is where the analyst must look.
+
+## The honest ceiling
 
 3 of 7 libpng bugs (PNG001/002/007) are integer-limit, `setjmp`, and setup-logic bugs with
 **no dangerous call to enumerate**. No sink-based tool flags these by construction; binocular's
