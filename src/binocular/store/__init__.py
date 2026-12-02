@@ -3,6 +3,7 @@
 The store is storage + indices + (later) a T2 memo cache. It is NOT the query engine.
 """
 
+from binocular.store.anno import Annotation, AnnotationStore
 from binocular.store.duck import FactStore
 
-__all__ = ["FactStore"]
+__all__ = ["Annotation", "AnnotationStore", "FactStore"]

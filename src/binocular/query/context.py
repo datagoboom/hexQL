@@ -9,11 +9,12 @@ from __future__ import annotations
 from collections import defaultdict, deque
 
 from binocular.query.schema import ENTITIES, resolve_root
-from binocular.store import FactStore
+from binocular.store import AnnotationStore, FactStore
 from binocular.vr import enrich
 
-# roots that are computed (vr.enrich), not backed by a stored table
+# roots that are computed (vr.enrich) or loaded from a side store, not from a fact table
 _COMPUTED = {"sink", "source", "coverage"}
+_SIDE = {"annotation"}
 
 
 class Context:
@@ -26,7 +27,7 @@ class Context:
         self._t2_disk: dict | None = None         # durable t2 cache (lazy-loaded)
         self._rows: dict[str, list[dict]] = {}
         for root, ent in ENTITIES.items():
-            if root in _COMPUTED:
+            if root in _COMPUTED or root in _SIDE:
                 self._rows[root] = []
                 continue
             try:
@@ -74,6 +75,28 @@ class Context:
                 self._sources_by_func[sr["function"]].append(sr)
 
         self._rank_sinks()
+        self._load_annotations()
+
+    def _load_annotations(self) -> None:
+        """The inference layer (Phase 9): judgments from the AnnotationStore, keyed to the
+        vaddr space and bound to their containing function for the `.annotations` relations."""
+        try:
+            annos = AnnotationStore(self._store.store_dir).list(self.sha256)
+        except Exception:
+            annos = []
+        self._annos_by_func: dict[int, list[dict]] = defaultdict(list)
+        for a in annos:
+            f = self.function_at(a["addr"])
+            a["function"] = f["addr"] if f else None
+            if a["function"] is not None:
+                self._annos_by_func[a["function"]].append(a)
+        self._annos = annos
+        self._rows["annotation"] = annos
+
+    def _annos_covering(self, addr: int) -> list[dict]:
+        """Annotations whose [addr, addr+length) range covers `addr` (point containment)."""
+        return [a for a in self._annos
+                if a["addr"] <= addr < a["addr"] + max(int(a.get("length") or 0), 1)]
 
     def _rank_sinks(self) -> None:
         """Annotate sinks with source_reachable + the default triage score (§8.5)."""
@@ -191,7 +214,21 @@ class Context:
                 return self._sinks_by_func.get(row["addr"], [])
             if relation == "sources":
                 return self._sources_by_func.get(row["addr"], [])
+            if relation == "annotations":
+                return self._annos_by_func.get(row["addr"], [])
         if root in ("sink", "source") and relation == "function":
+            f = self._func_by_addr.get(row.get("function"))
+            return [f] if f else []
+        if root == "sink" and relation == "annotations":
+            # annotations on the sink's own callsite, plus any in its containing function
+            site = self._annos_covering(row["site"]) if row.get("site") is not None else []
+            infn = self._annos_by_func.get(row.get("function"), [])
+            seen, out = set(), []
+            for a in [*site, *infn]:
+                if a["id"] not in seen:
+                    seen.add(a["id"]); out.append(a)
+            return out
+        if root == "annotation" and relation == "function":
             f = self._func_by_addr.get(row.get("function"))
             return [f] if f else []
         if root == "binary" and relation == "sink_coverage":

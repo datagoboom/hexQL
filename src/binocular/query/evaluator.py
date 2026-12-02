@@ -89,6 +89,11 @@ def _as_bool(v: ast.Value) -> bool | None:
 
 
 def _match_scalar(fv: Any, kind: str, m: ast.Matcher) -> bool:
+    # list field (e.g. annotation.tags): match existentially over the elements. `tags:overflow`
+    # is membership; `tags ~ "re"` matches any element; `.count`/length handled upstream.
+    if kind == "list":
+        items = fv if isinstance(fv, (list, tuple)) else ([] if fv is None else [fv])
+        return any(_match_scalar(it, "enum", m) for it in items)
     if isinstance(m, ast.InSet):
         return any(_match_scalar(fv, kind, ast.Colon(None, v)) for v in m.values)
     if isinstance(m, ast.InRange):

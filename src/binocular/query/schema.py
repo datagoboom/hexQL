@@ -58,6 +58,7 @@ ENTITIES: dict[str, Entity] = {
         "callees": Relation("function", True), "callers": Relation("function", True),
         "blocks": Relation("block", True), "vars": Relation("var", True),
         "sinks": Relation("sink", True), "sources": Relation("source", True),
+        "annotations": Relation("annotation", True),
     }),
     "call": Entity("call", "callee", "calls", {
         "caller": Scalar("int"), "callee": Scalar("int"), "site": Scalar("int"),
@@ -108,6 +109,7 @@ ENTITIES: dict[str, Entity] = {
         "via_wrapper": Scalar("bool"),
     }, {
         "function": Relation("function", collection=False),
+        "annotations": Relation("annotation", True),
     }),
     "source": Entity("source", "category", "source", {
         "category": Scalar("enum"), "api": Scalar("str"), "site": Scalar("int"),
@@ -120,13 +122,21 @@ ENTITIES: dict[str, Entity] = {
         "signatures": Scalar("enum"), "indirect_total": Scalar("int"),
         "indirect_resolved": Scalar("int"), "packed": Scalar("bool"),
     }),
+    # --- the inference layer: agent/human judgments, from the AnnotationStore (Phase 9) ---
+    "annotation": Entity("annotation", "text", "annotations", {
+        "addr": Scalar("int"), "length": Scalar("int"), "kind": Scalar("enum"),
+        "text": Scalar("str"), "tags": Scalar("list"), "author": Scalar("str"),
+        "confidence": Scalar("enum"), "created": Scalar("int"), "id": Scalar("str"),
+    }, {
+        "function": Relation("function", collection=False),
+    }),
 }
 
 ALIASES = {
     "func": "function", "funcs": "function", "functions": "function", "calls": "call",
     "sections": "section", "imports": "import", "exports": "export",
     "symbols": "symbol", "strings": "string", "vars": "var", "blocks": "block",
-    "xrefs": "xref",
+    "xrefs": "xref", "annotations": "annotation", "note": "annotation", "notes": "annotation",
 }
 
 DEFAULT_ENTITY = "function"   # bare fields bind here (DESIGN_V2 §4.6)

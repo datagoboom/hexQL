@@ -65,7 +65,7 @@ ORDER.6: "asc" | "desc"
 ROOT.5: "binary" | "section" | "segment" | "import" | "export" | "symbol"
       | "string" | "const" | "function" | "func" | "block" | "instruction"
       | "insn" | "xref" | "call" | "var" | "source" | "sink" | "flow"
-      | "barrier" | "type" | "struct"
+      | "barrier" | "type" | "struct" | "annotation" | "note"
 OP.4: "!=" | ">=" | "<=" | "=~" | "=" | "~" | ">" | "<"
 HEX.3: /0x[0-9a-fA-F]+/
 RANGE.3: /(0x[0-9a-fA-F]+|\d+)\.\.(0x[0-9a-fA-F]+|\d+)/
