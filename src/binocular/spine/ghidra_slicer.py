@@ -30,10 +30,6 @@ def _dbg(*a):
 
 _SOURCE_NAMES = set(SOURCES)
 
-# warm cache: binary_path -> {"prog","di","hf":{func_addr: HighFunction}}
-_WARM: dict[str, dict] = {}
-
-
 def _undet(reason: str = "") -> dict:
     if reason:
         _dbg("undetermined:", reason)
@@ -42,23 +38,13 @@ def _undet(reason: str = "") -> dict:
 
 
 def _warm(path: str) -> dict | None:
-    w = _WARM.get(path)
-    if w is not None:
-        return w
-    try:
-        import pyghidra
-        pyghidra.start()
-        cm = pyghidra.open_program(path, analyze=True)
-        flat = cm.__enter__()                 # held open for the process lifetime (warm)
-        prog = flat.getCurrentProgram()
-        from ghidra.app.decompiler import DecompInterface  # type: ignore
-        di = DecompInterface()
-        di.openProgram(prog)
-        w = {"cm": cm, "prog": prog, "di": di, "hf": {}}
-        _WARM[path] = w
-        return w
-    except Exception:
-        return None
+    """The shared warm program (binocular.spine.warm), with the decompiler eager (as the
+    slicer always needs it). Read-back reuses the same cached program."""
+    from binocular.spine import warm
+    w = warm.warm_program(path)
+    if w is not None and w.get("di") is None:
+        warm.decompiler(w)                    # boot the decompiler now — the slicer needs it
+    return w
 
 
 class GhidraPcodeSlicer:

@@ -114,49 +114,64 @@ def _mock_render(addr: int, level: str, length: int = 64) -> dict:
 
 
 def _ghidra_render(store, sha256, addr, level, length=64) -> dict:
-    import pyghidra
+    """Render from the SHARED warm program (binocular.spine.warm): analysis is paid once
+    per binary per process, then every read is instant. The `bytes` rung needs no analysis,
+    so when nothing is warm yet it uses a throwaway unanalyzed open (fast) rather than
+    forcing a full analysis; if a program is already warm, it reads from that for free."""
+    from binocular.spine import warm
 
-    pyghidra.start()
-    summary = store.summary(sha256)
-    # the `bytes` rung reads raw memory — no analysis needed, so skip it (fast path)
-    with pyghidra.open_program(summary.path, analyze=(level != "bytes")) as flat_api:
-        program = flat_api.getCurrentProgram()
-        space = program.getAddressFactory().getDefaultAddressSpace()
-        a = space.getAddress(addr)
-        if level == "bytes":
-            mem, buf, cur = program.getMemory(), bytearray(), a
-            for _ in range(length):
-                try:
-                    buf.append(mem.getByte(cur) & 0xFF)
-                    cur = cur.add(1)
-                except Exception:  # uninitialized/unmapped — stop at the gap
-                    break
-            return {"bytes": buf.hex(), "length": len(buf), "addr": addr}
-        if level == "asm":
-            listing = program.getListing()
-            lines, cur = [], a
-            for _ in range(32):
-                ins = listing.getInstructionAt(cur)
-                if ins is None:
-                    break
-                t = ins.toString()
-                m = t.split(" ", 1)[0]
-                lines.append({"addr": int(cur.getOffset()), "mnemonic": m,
-                              "operands": t[len(m):].strip()})
-                cur = cur.add(ins.getLength())
-            return {"lines": lines}
-        if level == "pcode":
-            ins = program.getListing().getInstructionAt(a)
-            ops = [str(p) for p in ins.getPcode()] if ins else []
-            return {"pcode": ops}
-        if level == "decomp":
-            from ghidra.app.decompiler import DecompInterface  # type: ignore
-            from ghidra.util.task import TaskMonitor  # type: ignore
-            di = DecompInterface()
-            di.openProgram(program)
-            fn = program.getFunctionManager().getFunctionContaining(a)
-            if fn is None:
-                return {"decomp": None}
-            res = di.decompileFunction(fn, 30, TaskMonitor.DUMMY)
-            return {"decomp": res.getDecompiledFunction().getC() if res.decompileCompleted() else None}
+    path = store.summary(sha256).path
+
+    if level == "bytes":
+        w = warm.peek(path)
+        if w is not None:
+            return _bytes_at(w["prog"], addr, length)
+        import pyghidra
+        pyghidra.start()
+        with pyghidra.open_program(path, analyze=False) as flat_api:   # not cached: unanalyzed
+            return _bytes_at(flat_api.getCurrentProgram(), addr, length)
+
+    w = warm.warm_program(path)   # analyzed, cached for the process lifetime
+    if w is None:
+        return {}
+    program = w["prog"]
+    space = program.getAddressFactory().getDefaultAddressSpace()
+    a = space.getAddress(addr)
+    if level == "asm":
+        listing = program.getListing()
+        lines, cur = [], a
+        for _ in range(32):
+            ins = listing.getInstructionAt(cur)
+            if ins is None:
+                break
+            t = ins.toString()
+            m = t.split(" ", 1)[0]
+            lines.append({"addr": int(cur.getOffset()), "mnemonic": m,
+                          "operands": t[len(m):].strip()})
+            cur = cur.add(ins.getLength())
+        return {"lines": lines}
+    if level == "pcode":
+        ins = program.getListing().getInstructionAt(a)
+        ops = [str(p) for p in ins.getPcode()] if ins else []
+        return {"pcode": ops}
+    if level == "decomp":
+        from ghidra.util.task import TaskMonitor  # type: ignore
+        di = warm.decompiler(w)
+        fn = program.getFunctionManager().getFunctionContaining(a)
+        if fn is None:
+            return {"decomp": None}
+        res = di.decompileFunction(fn, 30, TaskMonitor.DUMMY)
+        return {"decomp": res.getDecompiledFunction().getC() if res.decompileCompleted() else None}
     return {}
+
+
+def _bytes_at(program, addr: int, length: int) -> dict:
+    space = program.getAddressFactory().getDefaultAddressSpace()
+    mem, buf, cur = program.getMemory(), bytearray(), space.getAddress(addr)
+    for _ in range(length):
+        try:
+            buf.append(mem.getByte(cur) & 0xFF)
+            cur = cur.add(1)
+        except Exception:  # uninitialized/unmapped — stop at the gap
+            break
+    return {"bytes": buf.hex(), "length": len(buf), "addr": addr}
