@@ -107,6 +107,14 @@ ENTITIES: dict[str, Entity] = {
         "source_reachable": Scalar("bool"), "score": Scalar("int"),
         "barriers": Scalar("int"), "has_barrier": Scalar("bool"),
         "via_wrapper": Scalar("bool"),
+        # destination-buffer primitive (T2 pcode_slice, §6.6): fixed stack buffer vs length,
+        # length-bound provenance (§6.6), and integer-overflow-in-size (§6.7)
+        "dest_kind": Scalar("enum"), "dest_size": Scalar("int"),
+        "stack_oob_risk": Scalar("bool"), "len_bound": Scalar("enum"),
+        "size_arith": Scalar("enum"), "int_overflow_risk": Scalar("bool"),
+        # lifetime primitive (§6.8): use-after-free / double-free on MEM_FREE sinks
+        "freed_origin": Scalar("enum"), "use_after_free": Scalar("bool"),
+        "double_free": Scalar("bool"),
         "reviewed": Scalar("bool"), "cleared": Scalar("bool"),   # §9e (annotation-derived)
     }, {
         "function": Relation("function", collection=False),

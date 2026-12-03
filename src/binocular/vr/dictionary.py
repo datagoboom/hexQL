@@ -49,6 +49,25 @@ SINKS: dict[str, list[ArgOfInterest]] = {
     "free":     [ArgOfInterest(1, "ptr", "MEM_FREE")],
     "mprotect": [ArgOfInterest(3, "prot", "CODE_EXEC")],
     "dlopen":   [ArgOfInterest(1, "path", "CODE_EXEC")],
+    # output-buffer APIs: the dangerous arg is the caller buffer the callee FILLS, which has a
+    # hard minimum size and no length parameter. realpath(3) writes the canonical path (up to
+    # PATH_MAX) into arg 2 — a buffer smaller than PATH_MAX is a stack/heap overflow. Caught by
+    # the dest-size primitive + MIN_DEST (readlink/getcwd take a size arg, so are NOT here).
+    "realpath": [ArgOfInterest(2, "dest", "MEM_COPY", unbounded=True)],
+}
+
+# minimum required destination size (bytes) for output-buffer sinks with no length arg — the
+# callee may write up to this many bytes, so a fixed destination smaller than it can overflow.
+PATH_MAX = 4096
+MIN_DEST: dict[str, int] = {"realpath": PATH_MAX}
+
+# write-destination arg (1-based) for copy sinks — the buffer that RECEIVES bytes (distinct
+# from arg_of_interest, which is the size/src). The T2 slicer resolves this operand to a
+# fixed-size stack buffer so the tool can state "copy into stack[N]" and whether the length
+# provably fits — the mechanical half of the fixed-buffer-vs-variable-length overflow pattern.
+DEST_ARG: dict[str, int] = {
+    "memcpy": 1, "memmove": 1, "strcpy": 1, "strcat": 1,
+    "gets": 1, "sprintf": 1, "vsprintf": 1, "realpath": 2,
 }
 
 # untrusted-input sources: api -> category
@@ -60,6 +79,16 @@ SOURCES: dict[str, str] = {
 
 def sink_args(api: str) -> list[ArgOfInterest] | None:
     return SINKS.get(api)
+
+
+def dest_arg(api: str) -> int | None:
+    """1-based index of a copy sink's write-destination arg, or None if not a copy sink."""
+    return DEST_ARG.get(api)
+
+
+def min_dest(api: str) -> int | None:
+    """Minimum destination-buffer size an output-buffer sink may write, or None."""
+    return MIN_DEST.get(api)
 
 
 def source_category(api: str) -> str | None:

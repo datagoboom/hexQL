@@ -16,6 +16,19 @@ from binocular.vr import enrich
 _COMPUTED = {"sink", "source", "coverage"}
 _SIDE = {"annotation"}
 
+# T2 slice fields that fold onto a sink row (dest-buffer, length-bound, int-overflow primitives)
+_T2_SINK_FIELDS = ("dest_kind", "dest_size", "stack_oob_risk", "len_bound",
+                   "size_arith", "int_overflow_risk",
+                   "freed_origin", "use_after_free", "double_free")
+
+
+def _fold_t2_facts(sk: dict, sl: dict) -> None:
+    """Copy resolved T2 primitive facts from a slice result onto the sink row (only those the
+    slice actually produced, so a cache entry predating a primitive leaves its default)."""
+    for f in _T2_SINK_FIELDS:
+        if f in sl and sl[f] is not None:
+            sk[f] = sl[f]
+
 
 class Context:
     def __init__(self, store: FactStore, sha256: str, provider: str = "pcode_slice",
@@ -87,7 +100,7 @@ class Context:
     _RANK_PROVIDER = "pcode_slice"
 
     def _apply_cached_taint(self) -> None:
-        """Make resolved taint STICKY (dogfooding §1): if a sink's arg taint was ever
+        """Make resolved taint STICKY: if a sink's arg taint was ever
         computed (it lives in the durable T2 cache), fold it into the sink's tainted/guarded
         + score at every load — not only when `escalate` re-runs the slicer. Pure cache read,
         no Ghidra. Keeps taint state consistent across escalated and plain queries."""
@@ -103,6 +116,7 @@ class Context:
             if sl:
                 sk["tainted"] = sl.get("tainted", sk.get("tainted"))
                 sk["guarded"] = bool(sl.get("guarded"))
+                _fold_t2_facts(sk, sl)
                 sk["score"] = score_sink(sk, self._func_by_addr.get(sk.get("function")))
 
     def _load_annotations(self) -> None:
@@ -247,6 +261,8 @@ class Context:
             n = sk.get("arg_of_interest") or 1
             sk["tainted"] = self.sink_arg(sk, n, "tainted", provider=provider)
             sk["guarded"] = bool(self.sink_arg(sk, n, "guarded", provider=provider))
+            # the slice is memoized whole, so these extra field reads are free (no re-slice)
+            _fold_t2_facts(sk, self._arg_cache.get((sk.get("site"), n, provider)) or {})
             sk["score"] = score_sink(sk, self._func_by_addr.get(sk.get("function")))
             if sk["tainted"] in ("tainted", "untainted") or sk["guarded"]:
                 resolved += 1

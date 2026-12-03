@@ -193,6 +193,13 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
                     "reachable": reachable, "tainted": "undetermined",
                     "barriers": barriers, "has_barrier": barriers > 0,
                     "via_wrapper": is_wrap,
+                    # T2 pcode_slice facts (populated on escalate): the fixed-stack-buffer
+                    # primitive, length-bound provenance, and integer-overflow-in-size. Defaults
+                    # until a slice resolves.
+                    "dest_kind": "unknown", "dest_size": None, "stack_oob_risk": False,
+                    "len_bound": "unknown", "size_arith": None, "int_overflow_risk": False,
+                    # lifetime primitive (MEM_FREE): use-after-free / double-free candidates
+                    "freed_origin": "unknown", "use_after_free": False, "double_free": False,
                 })
 
         if name in SOURCES:

@@ -15,3 +15,4 @@ vendor/
 
 # compiled bench targets (sources are tracked, binaries are built on demand)
 bench/interproc/interproc
+bench/uaf/uaf

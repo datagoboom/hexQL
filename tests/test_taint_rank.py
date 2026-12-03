@@ -66,7 +66,7 @@ def test_default_query_unaffected(store_sha):
 
 def test_cached_taint_is_sticky(store_sha):
     # taint resolved once (persisted in the durable T2 cache) shows on EVERY later query,
-    # not only under escalate (dogfooding #1).
+    # not only under escalate.
     store, sha = store_sha
     sink = run_query(store, sha, "sink")["items"][-1]   # lowest-scored: headroom for the boost
     site, aoi = sink["refs"]["addr"], sink["fields"]["arg_of_interest"] or 1
