@@ -1,20 +1,20 @@
-"""Magma recall@k driver — runs INSIDE the binocular container (BINOCULAR_ADAPTER=ghidra).
+"""Magma recall@k driver — runs INSIDE the hexql container (HEXQL_ADAPTER=ghidra).
 
-Truth is at function granularity: each Magma bug lives in a known function. A binocular
+Truth is at function granularity: each Magma bug lives in a known function. A hexql
 "hit" = a ranked sink whose containing function is a buggy function. We report recall@k
 over the ranked sink list AND the honesty bucket: buggy functions with zero enumerated
-sinks are structurally unmodeled (binocular cannot flag them) — reported, never hidden.
+sinks are structurally unmodeled (hexql cannot flag them) — reported, never hidden.
 """
 import csv, json, os, sys, time
 
 BIN = sys.argv[1]                 # path to the .so
 TRUTH_CSV = sys.argv[2]           # truth_libpng.csv
 STORE = "/data/magma_store"
-os.environ["BINOCULAR_ADAPTER"] = "ghidra"
+os.environ["HEXQL_ADAPTER"] = "ghidra"
 
-from binocular.api.jobs import analyze_job
-from binocular.store import FactStore
-from binocular.query.context import Context
+from hexql.api.jobs import analyze_job
+from hexql.store import FactStore
+from hexql.query.context import Context
 
 # 1. analyze
 t0 = time.time()

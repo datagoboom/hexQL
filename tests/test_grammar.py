@@ -16,7 +16,7 @@ from lark.exceptions import LarkError
 
 
 def _parser() -> Lark:
-    grammar = files("binocular.query").joinpath("grammar.lark").read_text()
+    grammar = files("hexql.query").joinpath("grammar.lark").read_text()
     return Lark(grammar, parser="lalr")
 
 

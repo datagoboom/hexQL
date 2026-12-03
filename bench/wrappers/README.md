@@ -1,7 +1,7 @@
 # Wrapper-recognition validation (independent of Magma)
 
 Guards against overfitting the wrapper heuristics to libpng. `wrapstress.c` is independent
-code with KNOWN wrapper ground truth across conventions binocular must handle:
+code with KNOWN wrapper ground truth across conventions hexQL must handle:
 
 | function      | role                              | expected recognition |
 |---------------|-----------------------------------|----------------------|
@@ -14,7 +14,7 @@ code with KNOWN wrapper ground truth across conventions binocular must handle:
 ```bash
 gcc -g -O0 -no-pie -o wrapstress wrapstress.c
 docker run --rm -v "$PWD/../../src:/app/src:ro" -v "$PWD:/data" \
-  -e BINOCULAR_ADAPTER=ghidra binocular:latest \
+  -e HEXQL_ADAPTER=ghidra hexql:latest \
   bash -c 'rm -rf /data/*_ghidra /data/store; python3 /data/check.py'
 ```
 

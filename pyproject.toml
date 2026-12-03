@@ -1,5 +1,5 @@
 [project]
-name = "binocular"
+name = "hexql"
 version = "0.0.1"
 description = "A query language for binaries — progressive-disclosure VR tooling over Ghidra facts."
 requires-python = ">=3.11"
@@ -24,7 +24,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"binocular.query" = ["*.lark"]
+"hexql.query" = ["*.lark"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

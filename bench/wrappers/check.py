@@ -1,9 +1,9 @@
 """Validate wrapper recognition + arg-remap on independent code with KNOWN ground truth."""
 import os
-os.environ["BINOCULAR_ADAPTER"]="ghidra"
-from binocular.api.jobs import analyze_job
-from binocular.store import FactStore
-from binocular.query.context import Context
+os.environ["HEXQL_ADAPTER"]="ghidra"
+from hexql.api.jobs import analyze_job
+from hexql.store import FactStore
+from hexql.query.context import Context
 
 sha=analyze_job("/data/wrapstress","/data/store","ghidra")["sha256"]
 ctx=Context(FactStore("/data/store"), sha)

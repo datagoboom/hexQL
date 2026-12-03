@@ -7,7 +7,7 @@ traceable (the case Magma's libpng bugs are NOT, see `docs/MAGMA.md`).
 ```bash
 gcc -g -O0 -no-pie -o inject inject.c
 docker run --rm -v "$PWD/../../src:/app/src:ro" -v "$PWD:/data" \
-  -e BINOCULAR_ADAPTER=ghidra binocular:latest \
+  -e HEXQL_ADAPTER=ghidra hexql:latest \
   bash -c 'rm -rf /data/*_ghidra /data/store; python3 /data/demo.py'
 ```
 

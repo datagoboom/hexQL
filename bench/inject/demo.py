@@ -1,9 +1,9 @@
 """T-b: taint-assist ranking on an injection binary where taint resolves."""
 import os
-os.environ["BINOCULAR_ADAPTER"]="ghidra"
-from binocular.api.jobs import analyze_job
-from binocular.store import FactStore
-from binocular.query import run_query
+os.environ["HEXQL_ADAPTER"]="ghidra"
+from hexql.api.jobs import analyze_job
+from hexql.store import FactStore
+from hexql.query import run_query
 
 BIN="/data/inject"; STORE="/data/store"
 r=analyze_job(BIN, STORE, "ghidra"); assert r.get("ok"), r

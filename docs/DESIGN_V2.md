@@ -1,4 +1,4 @@
-# binocular — a query language for binaries
+# hexQL — a query language for binaries
 
 **Status:** draft / design · **Version:** 2 · **Date:** 2026-12-01 · **Backend:** Ghidra headless (PyGhidra) single spine; angr/VEX on-demand T2 escalation · **Mission:** vulnerability research (VR)
 
@@ -8,15 +8,15 @@
 
 v2 folds in a prior-art pass. The thesis and architecture are unchanged in spirit; what changed:
 
-- **§1** now leads with the measured failure mode binocular actually defeats — agent tool-overload — instead of the abstract "assembly is big" argument.
-- **New §1.5 (prior art)** places binocular against BNQL, QueryX, BinQuery, Joern, and CodeQL. binocular is *not* the first query language over binaries; its novelty is the cost-tiered evaluator, the sink/confidence model, coverage reporting, and `chain`.
+- **§1** now leads with the measured failure mode hexQL actually defeats — agent tool-overload — instead of the abstract "assembly is big" argument.
+- **New §1.5 (prior art)** places hexQL against BNQL, QueryX, BinQuery, Joern, and CodeQL. hexQL is *not* the first query language over binaries; its novelty is the cost-tiered evaluator, the sink/confidence model, coverage reporting, and `chain`.
 - **§2.1** softens the "inference-free" claim to **inference-*frozen***: the dictionary is a curated human prior, and even "algorithm"-tier dataflow is shot through with undocumented heuristic approximations. The honesty model (§2.3) now extends *into* the algorithms, not just sink identification.
 - **§2.3 / §4.4** make every derived field carry a **failure-mode** tag and an **over/under-approximation bias**, and make `tainted` **tri-state**. This is now backed by a benchmark, not just principle.
 - **§4.4 / §6** add **barriers/sanitizers** (from CodeQL) and let the dictionary name **multiple args-of-interest per API**.
 - **New §4.7** specifies the **query planner**: predicate pushdown (T1 before T2) and a cost/fan-out guard, so a cheap-looking filter can't silently trigger thousands of T2 slices.
 - **§4.5 `chain`** now returns **existence + a shortest witness path**, never the full (exponential) path set.
 - **§7 read-back** is promoted from a stub to a **tiered-IL zoom ladder** (BNIL-style) with annotations attached GTIRB-AuxData-style, and gains a **partial-path** mode.
-- **New §8.5** reframes binocular as **ranked retrieval** with a **recall@k eval harness** (Magma).
+- **New §8.5** reframes hexQL as **ranked retrieval** with a **recall@k eval harness** (Magma).
 - **New §8.6** commits to a **warm fact store**, **named result sets** (agent external memory), and staleness reporting.
 - **§3** resolves the backend (2026-12-01): a **single Ghidra headless spine** (one identity model) with angr/VEX as an **on-demand, per-sink T2 escalation** — not a parallel backend. Supersedes v2's r2-T0/T1 + angr-T2 split; r2 is dropped from the core. The schema stays backend-neutral behind the `method` tag.
 - **References** section added.
@@ -37,7 +37,7 @@ that — one study reports selection accuracy falling from ~43% to under 14% as 
 grows, with the knee around **40 tools** on frontier models, and platform hard caps already
 sit near 80–128. A pile of 110 RE tools is past the cliff before the agent reads the binary.
 
-binocular inverts both problems at once. It is a **query layer over the facts Ghidra can
+hexQL inverts both problems at once. It is a **query layer over the facts Ghidra can
 extract from a binary**, presented to the agent as essentially **two tools — `query` and `read_back`** —
 with one organizing rule:
 
@@ -58,30 +58,30 @@ growth without tool-count growth — is the core architectural bet, and §8 is b
 
 ## 1.5 Prior art and positioning
 
-binocular is **not the first query language over binaries**, and the doc should stop implying
+hexQL is **not the first query language over binaries**, and the doc should stop implying
 it. The honest framing is a cost-tiered, VR-specialized evaluator with a sink/confidence model,
 sitting in a populated field:
 
-| System | Shape | Relationship to binocular |
+| System | Shape | Relationship to hexQL |
 |---|---|---|
-| **BNQL** (Binary Ninja Query Language, ships under *Sidekick*, BN's AI assistant) | path-oriented object-graph query (`/rel::type[pred]`), ordered result sets, `and`/`or`/`not`/`in`/regex | **Closest prior art, and it already targets agents.** Its own docs state binocular's thesis: queries locate, you then read the decompiled code, then decide what to query next. binocular's deltas: **cost tiers, the dangerous-API/sink dictionary, per-fact confidence & bias, coverage reporting, and `chain`.** |
+| **BNQL** (Binary Ninja Query Language, ships under *Sidekick*, BN's AI assistant) | path-oriented object-graph query (`/rel::type[pred]`), ordered result sets, `and`/`or`/`not`/`in`/regex | **Closest prior art, and it already targets agents.** Its own docs state hexQL's thesis: queries locate, you then read the decompiled code, then decide what to query next. hexQL's deltas: **cost tiers, the dangerous-API/sink dictionary, per-fact confidence & bias, coverage reporting, and `chain`.** |
 | **QueryX** (KAIST, S&P 2023) | extensible static checker querying binaries via decompiled code; supports symbolic analysis | Validates "query language over binary." Their caution matters: lifting to decompiled C and running a C analyzer (Joern's route) is *not precise enough* because it ignores the peculiarities of decompiled code — a warning against leaning on decompilation for structural facts. |
-| **Joern / CPG** | code property graph (AST∪CFG∪PDG) with a Scala/Gremlin traversal DSL; supports binary frontends | Confirms the "merge several layers into one queryable graph" model. But the Scala DSL is expert-facing and verbose — a cautionary tale for keeping binocular's grammar *boring* and low-token. |
+| **Joern / CPG** | code property graph (AST∪CFG∪PDG) with a Scala/Gremlin traversal DSL; supports binary frontends | Confirms the "merge several layers into one queryable graph" model. But the Scala DSL is expert-facing and verbose — a cautionary tale for keeping hexQL's grammar *boring* and low-token. |
 | **CodeQL** | Datalog-ish query over an extracted DB; explicit dataflow vs. taint-tracking libraries, with sanitizers/barriers | The reference model for the **sink/sanitizer/partial-path** design (§4.4, §6, §7). Borrow heavily. |
-| **BinQuery** (ISSTA 2025) / embedding search (e.g. ChromaDB in pyghidra-mcp) | natural-language / embedding retrieval of functions (recall@1 +42.55% on ViC, 4× on Magma) | The **fuzzy** alternative binocular deliberately rejects. Positioning: deterministic, auditable retrieval whose misses are *reported* (§6.4), vs. learned retrieval whose misses are silent. Same eval harness, opposite epistemics (§8.5). |
+| **BinQuery** (ISSTA 2025) / embedding search (e.g. ChromaDB in pyghidra-mcp) | natural-language / embedding retrieval of functions (recall@1 +42.55% on ViC, 4× on Magma) | The **fuzzy** alternative hexQL deliberately rejects. Positioning: deterministic, auditable retrieval whose misses are *reported* (§6.4), vs. learned retrieval whose misses are silent. Same eval harness, opposite epistemics (§8.5). |
 | **repology** query language | `field:value` qualifiers, dot-path traversal, boolean logic, trailing clauses, lazy fields | The surface-syntax lineage only. Useful shape; not the competitive frame. |
 
 The architectural lineage (declarative facts + tiered IR) is also where the field is heading
 independently: **ddisasm** implements disassembly as deterministic Datalog; **Dr. Disassembler**
 builds on an incremental/differential Datalog engine; **Manifold** (2026) is a declarative RE
 framework with a declarative spec language, multi-level IR, and a nano-pass architecture.
-binocular's declarative-facts + lazy-tier design is in good company.
+hexQL's declarative-facts + lazy-tier design is in good company.
 
 ---
 
 ## 2. Core principles
 
-### 2.1 binocular is inference-*frozen*, not inference-free
+### 2.1 hexQL is inference-*frozen*, not inference-free
 
 Every piece of the system falls into one of three buckets:
 
@@ -91,10 +91,10 @@ Every piece of the system falls into one of three buckets:
 | **Heuristic** | deterministic code encoding fuzzy judgment (patterns, thresholds) | reproducible, confidence-scored, can be wrong |
 | **Inference** | needs a learned model to reason about *meaning* | non-deterministic, token-cost |
 
-**binocular performs zero model inference at query time.** It never calls an LLM. All
+**hexQL performs zero model inference at query time.** It never calls an LLM. All
 semantic inference — "what does this function do," "is this flow actually exploitable,"
 "which sink is worth a human's time" — is deliberately left to the *consuming agent*, which
-performs it on real disassembly *at the address binocular points to*.
+performs it on real disassembly *at the address hexQL points to*.
 
 Two honesty corrections to v1's "0% inference, ~75% algorithm" claim:
 
@@ -118,7 +118,7 @@ Two honesty corrections to v1's "0% inference, ~75% algorithm" claim:
 The division of labor is otherwise unchanged:
 
 ```
-binocular  =  deterministic facts  +  confidence-tagged heuristics      (zero model calls)
+hexQL  =  deterministic facts  +  confidence-tagged heuristics      (zero model calls)
      │ query narrows the field, points at an address, attaches a reason + a confidence + a bias
      ▼
 the agent  =  all semantic inference, performed on real disassembly at that address
@@ -153,7 +153,7 @@ query planner (§4.7), which is now a required component, not an optimization.
 
 ### 2.3 Honesty is a first-class output — and it reaches into the analyses
 
-A silently-incomplete result is the most dangerous thing a VR tool can emit. binocular
+A silently-incomplete result is the most dangerous thing a VR tool can emit. hexQL
 reports what it could and could not see (§6.4), and **every derived fact that could be wrong
 carries three things**:
 
@@ -257,7 +257,7 @@ p-code-shaped fact.
    miss, *and* BN's MLIL dataflow is projected to close it; **or**
 2. per-function angr escalation latency dominates real sessions (the reconciliation/lift cost
    outweighs its accuracy gain); **or**
-3. binocular is run at a scale where BN's headless throughput and IL ergonomics pay back the
+3. hexQL is run at a scale where BN's headless throughput and IL ergonomics pay back the
    license across seats.
 
 Until one of those fires, Ghidra + angr is the committed stack. The `SpineAdapter` seam is the
@@ -298,7 +298,7 @@ Design consequences:
   Ghidra pass. `analysis_ver` on cached facts is the staleness/invalidation hook feeding
   `coverage.freshness` (§6.4).
 - **Why DuckDB over the alternatives.** Embedded/in-process (no server), MIT-licensed and
-  redistributable (keeps the whole stack open, like Ghidra), columnar scans win on binocular's
+  redistributable (keeps the whole stack open, like Ghidra), columnar scans win on hexQL's
   aggregate-heavy queries, and Parquet interop helps the eval corpora (§8.5). **SQLite** is the
   conservative fallback (repology precedent) but weaker on large `group_by`/`order_by`. **kuzu**
   (embedded graph DB) was considered and declined: the call graph is small enough to hold in
@@ -440,7 +440,7 @@ SINGLE: /'[^']*'/
 (`barrier` added to `ROOT` — see §4.4 / §6.5.)
 
 > **Validation (2026-12-01).** The canonical grammar lives at
-> `src/binocular/query/grammar.lark` and all §4.3/§4.5/§5 examples parse against it
+> `src/hexql/query/grammar.lark` and all §4.3/§4.5/§5 examples parse against it
 > (`tests/test_grammar.py`). Two findings the block above elides for readability:
 > **(1)** each terminal must be on its own line — the compressed multi-per-line form does
 > not compile in Lark. **(2)** The engine parses with **LALR + the contextual lexer**, not
@@ -629,7 +629,7 @@ error coexist on this ladder: **indirect-call resolution over-approximates** (it
 callees — a spurious edge is the failure), while **signatures, dlsym slicing, and idioms
 under-approximate** (they may miss sinks — a missing sink is the failure). The agent filters
 on these (`sink.confidence:high` for conservative triage; `sink.bias:over_approx` when it needs
-to discount possible noise). binocular never presents a heuristic as a fact.
+to discount possible noise). hexQL never presents a heuristic as a fact.
 
 Indirect resolution and dlsym slicing share the **same T2 value-slicer** built for value fields,
 so they arrive once that exists.
@@ -662,7 +662,7 @@ deterministic counterpart to the silent misses of embedding-based retrieval (§1
 
 Borrowed from CodeQL's dataflow model, where taint tracking is dataflow plus non-value-preserving
 steps, *minus* barriers. A `barrier` is a sanitizer, bounds-check, or length-clamp between a
-source and a sink. binocular enumerates candidate barriers structurally (a compare against the
+source and a sink. hexQL enumerates candidate barriers structurally (a compare against the
 tainted value, a `strncpy`/`snprintf` length arg, a clamp) at T1, and confirms the value
 constrained at T2 (`barrier.guards`). The headline use is triage ordering: a tainted sink
 *without* a barrier on the path (`sink.arg[N].tainted:tainted not sink.barriers`) outranks one
@@ -729,22 +729,22 @@ the **two tools** the agent sees (§1).
 | **T1** | one Ghidra analysis pass, indexed | functions, blocks, xrefs, call graph, reachability, stack vars, p-code op types, sinks/sources (structural), barriers (structural), `chain` existence + witness |
 | **T2** | lazy, per-query, memoized | `sink.arg[N].*` (`pcode_slice`→`taint_vex`), `flow`, `barrier.guards`, feasibility-pruned chains, decompilation, indirect/dlsym resolution |
 
-### 8.5 binocular is ranked retrieval — evaluate it as such (new)
+### 8.5 hexQL is ranked retrieval — evaluate it as such (new)
 
-binocular is, structurally, an information-retrieval system: a query returns a ranked set of
+hexQL is, structurally, an information-retrieval system: a query returns a ranked set of
 candidates. Two consequences:
 
 - **Ranking is the product, not a `order_by` afterthought.** The agent consumes top-k, so the
   *default* sink order is where triage intelligence lives. Define a documented, tunable default
-  score composing the inputs binocular already computes — reachability, confidence, source
+  score composing the inputs hexQL already computes — reachability, confidence, source
   proximity (`entry_distance` / `chain` length), buffer characteristics (`maxbuf`, `is_buffer`),
   hardening absence (`canary:false`, `is_rwx`), and barrier absence. This score is a named,
   versioned artifact on par with the dictionary.
 - **Adopt a recall@k eval harness.** The fuzzy competitors publish on labeled bug corpora —
-  **Magma** is the common one (BinQuery reports recall@1 there). binocular should run the same
+  **Magma** is the common one (BinQuery reports recall@1 there). hexQL should run the same
   harness. It turns "is the ranking good" and "does the T2 slicer actually improve triage" into
   measured numbers, and gives an apples-to-apples comparison against learned retrieval on the
-  axis binocular claims to win: not raw recall, but recall *with* honest coverage (§6.4) and
+  axis hexQL claims to win: not raw recall, but recall *with* honest coverage (§6.4) and
   zero silent misses.
 
 **Why the T2 tier must be treated with suspicion.** The strongest justification for the
@@ -773,7 +773,7 @@ computed once and indexed, T2 memoized. Two additions:
   agent refines within a prior result instead of re-deriving and re-paging it — the single
   biggest context saving in a real session, and the feature repology-style qualifiers lack.
 - **Staleness honesty.** Like BNQL — whose results come from a coverage pass that can trail
-  recent activity — binocular's `coverage.freshness` (§6.4) reports which pass backs a result
+  recent activity — hexQL's `coverage.freshness` (§6.4) reports which pass backs a result
   and whether any referenced field is stale relative to the latest T2 work, so a long session
   never silently answers from an outdated slice. Incremental re-analysis follows the
   differential-Datalog precedent (Dr. Disassembler) if/when invalidation is needed.
@@ -823,7 +823,7 @@ computed once and indexed, T2 memoized. Two additions:
 
 - Not a decompiler or a disassembler — it sits *on top of* Ghidra (and angr for the T2
   escalation) and points *into* their output.
-- No LLM / model inference inside binocular at query time (§2.1). The dictionary and ranking
+- No LLM / model inference inside hexQL at query time (§2.1). The dictionary and ranking
   score are frozen human priors, versioned and auditable — not runtime inference.
 - Not a soundness-guaranteed static analyzer — it is a **triage prioritizer**: presence and
   reachability are leads, not proofs, and every derived fact says which way it might be wrong

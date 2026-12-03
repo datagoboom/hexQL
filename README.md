@@ -1,9 +1,9 @@
-# binocular
+# hexQL
 
 A query language for binaries — progressive-disclosure vulnerability-research tooling.
 The disassembly isn't hidden; you just don't read it until a query points you at an address
 and says why. Facts come from Ghidra; the query is the index into the disassembly; you (or
-an agent) supply the reasoning. binocular is **inference-free** at the fact layer — it tells
+an agent) supply the reasoning. hexQL is **inference-free** at the fact layer — it tells
 you what's there and directs you, it doesn't guess what's a bug.
 
 Design: [`docs/DESIGN_V2.md`](docs/DESIGN_V2.md) · build log: [`docs/PLAN.md`](docs/PLAN.md) ·
@@ -29,7 +29,7 @@ query  →  read(addr)  →  reason  →  annotate(addr)  →  query(annotation 
   confidence; a separate, durable layer that never contaminates the facts. Powers the
   **triage frontier** (`sink not reviewed`) and **analysis coverage** (`coverage.reviewed`).
 
-**Honest positioning:** binocular is a triage *workbench*, not an autonomous bug-ranker. Its
+**Honest positioning:** hexQL is a triage *workbench*, not an autonomous bug-ranker. Its
 score is a prior; the default order surfaces injection-style bugs well (traceable taint) and
 does **not** reliably rank memory-corruption parser bugs to the top (their taint is
 interprocedural-through-memory) — see `docs/MAGMA.md`. The product is the honest, navigable
@@ -83,8 +83,8 @@ sink ignore annotations                     # facts-only: drop the inference lay
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
 pytest -q                                   # full suite on the deterministic mock backend
-BINOCULAR_ADAPTER=mock BINOCULAR_INBOX=./inbox BINOCULAR_STORE=./store \
-  uvicorn binocular.api.app:create_app --factory --port 8000
+HEXQL_ADAPTER=mock HEXQL_INBOX=./inbox HEXQL_STORE=./store \
+  uvicorn hexql.api.app:create_app --factory --port 8000
 ```
 
 `bench/` holds reproducible evaluations: `magma/` (real-CVE recall on libpng + libtiff),
@@ -93,7 +93,7 @@ BINOCULAR_ADAPTER=mock BINOCULAR_INBOX=./inbox BINOCULAR_STORE=./store \
 ## Layout
 
 ```
-src/binocular/
+src/hexql/
   spine/      SpineAdapter seam — ghidra.py (extract), ghidra_slicer.py + angr_taint.py (T2),
               warm.py (shared warm-program cache), mock.py
   store/      DuckDB fact store (duck.py) + writable annotation store (anno.py)

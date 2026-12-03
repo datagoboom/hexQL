@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from binocular.hashing import sha256_file
-from binocular.query import QueryError, explain_query, run_query
-from binocular.query import evaluator
-from binocular.spine.mock import MockSpineAdapter
-from binocular.store import FactStore
+from hexql.hashing import sha256_file
+from hexql.query import QueryError, explain_query, run_query
+from hexql.query import evaluator
+from hexql.spine.mock import MockSpineAdapter
+from hexql.store import FactStore
 
 
 @pytest.fixture

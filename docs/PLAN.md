@@ -1,4 +1,4 @@
-# binocular — phased development plan
+# hexQL — phased development plan
 
 **Status:** actionable · **Date:** 2026-12-01 · Companion to `DESIGN_V2.md` (section refs below).
 

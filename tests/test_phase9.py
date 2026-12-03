@@ -2,10 +2,10 @@
 
 import pytest
 
-from binocular.hashing import sha256_file
-from binocular.query import run_query
-from binocular.spine.mock import MockSpineAdapter
-from binocular.store import Annotation, AnnotationStore, FactStore
+from hexql.hashing import sha256_file
+from hexql.query import run_query
+from hexql.spine.mock import MockSpineAdapter
+from hexql.store import Annotation, AnnotationStore, FactStore
 
 SHA = "a" * 64
 
@@ -78,8 +78,8 @@ def test_annotation_to_function(fact_and_anno):
 
 def _app_client(tmp_path):
     from fastapi.testclient import TestClient
-    from binocular import config
-    from binocular.api.app import create_app
+    from hexql import config
+    from hexql.api.app import create_app
     inbox, store = tmp_path / "inbox", tmp_path / "store"
     inbox.mkdir(); store.mkdir()
     (inbox / "s.bin").write_bytes(b"\x7fELF" + b"\x00" * 1024)

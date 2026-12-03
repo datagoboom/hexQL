@@ -1,4 +1,4 @@
-/* Minimal lifetime-primitive test for binocular's UAF/double-free fact (§6.8).
+/* Minimal lifetime-primitive test for hexql's UAF/double-free fact (§6.8).
  * Each case frees a SIMPLE LOCAL (where HighVariable identity is sound). Build:
  *   gcc -g -O0 -fno-inline -no-pie bench/uaf/uaf.c -o bench/uaf/uaf
  * The compiled ELF is gitignored (source-only convention). */

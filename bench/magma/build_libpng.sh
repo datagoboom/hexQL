@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build Magma's vulnerable libpng as a -g shared lib for binocular analysis.
+# Build Magma's vulnerable libpng as a -g shared lib for hexql analysis.
 set -euo pipefail
 ROOT=${MAGMA_WORK}
 MAGMA=$ROOT/magma

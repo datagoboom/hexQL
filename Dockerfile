@@ -1,4 +1,4 @@
-# binocular — single-container deployment (DESIGN_V2 §3.3)
+# hexql — single-container deployment (DESIGN_V2 §3.3)
 # JVM + Ghidra + Python (query engine/API) + DuckDB in one image.
 #
 # Ghidra is VENDORED into the build context (vendor/ghidra.zip) rather than downloaded
@@ -8,7 +8,7 @@
 #   mkdir -p vendor
 #   curl -L https://github.com/NationalSecurityAgency/ghidra/releases/latest -o /dev/null  # find the URL
 #   curl -L <current ghidra_X.Y_PUBLIC_YYYYMMDD.zip> -o vendor/ghidra.zip
-# then: docker build -t binocular .   (or: docker compose build)
+# then: docker build -t hexql .   (or: docker compose build)
 
 FROM eclipse-temurin:25-jdk AS ghidra
 RUN apt-get update && apt-get install -y --no-install-recommends unzip ca-certificates \
@@ -38,12 +38,12 @@ RUN python3 -m pip install --break-system-packages --no-cache-dir -e ".[ghidra,a
 RUN mkdir -p /inbox /store
 VOLUME ["/inbox", "/store"]
 
-ENV BINOCULAR_ADAPTER=ghidra \
-    BINOCULAR_INBOX=/inbox \
-    BINOCULAR_STORE=/store \
-    BINOCULAR_HOST=0.0.0.0 \
-    BINOCULAR_PORT=8000
+ENV HEXQL_ADAPTER=ghidra \
+    HEXQL_INBOX=/inbox \
+    HEXQL_STORE=/store \
+    HEXQL_HOST=0.0.0.0 \
+    HEXQL_PORT=8000
 
 EXPOSE 8000
 # Bind 0.0.0.0 inside the container; the host maps it to 127.0.0.1 (see README).
-CMD ["uvicorn", "binocular.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "hexql.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

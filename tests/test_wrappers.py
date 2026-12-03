@@ -1,8 +1,8 @@
 """Wrapper arg-remapping (#2): a forwarder's arg_of_interest tracks ITS own dangerous
 parameter, not the primitive's (png_malloc(png_ptr, size) -> malloc(size): arg 1 -> 2)."""
 
-from binocular.vr.dictionary import ArgOfInterest, SINKS
-from binocular.vr.enrich import _build_danger, _remap_arg
+from hexql.vr.dictionary import ArgOfInterest, SINKS
+from hexql.vr.enrich import _build_danger, _remap_arg
 
 
 def test_remap_shifts_by_prepended_context():

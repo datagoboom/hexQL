@@ -1,12 +1,12 @@
-# Magma evaluation — what binocular catches, and where it needs T2
+# Magma evaluation — what hexQL catches, and where it needs T2
 
 Magma (HexHive) re-inserts real CVEs into real libraries behind `MAGMA_LOG("%MAGMA_BUG%")`
 canaries, giving a source-level ground truth. We map each bug to the **function** its canary
-sits in (the unit binocular triages: it ranks sinks → directs the analyst to a function to
+sits in (the unit hexQL triages: it ranks sinks → directs the analyst to a function to
 read), then measure, on real Ghidra-analyzed binaries:
 
 - **modeled / unmodeled** — does the buggy function contain *any* enumerated sink? A function
-  with zero sinks is a *structural* miss binocular cannot flag; we report it, never hide it.
+  with zero sinks is a *structural* miss hexQL cannot flag; we report it, never hide it.
 - **recall@k** — of the buggy functions, how many appear in the top-k of the default
   (score-descending) ranking, at function granularity (best sink per function).
 
@@ -82,7 +82,7 @@ Two things transfer cleanly:
   sinks, and their taint is interprocedural-through-memory (undetermined to pcode_slice). The
   bugs are *found* (modeled) but not *surfaced* (ranked) — the same split as libpng.
 
-Net across both libraries: binocular's **honest sink inventory + coverage** is the transferable
+Net across both libraries: hexQL's **honest sink inventory + coverage** is the transferable
 product; **auto-ranking memory-corruption parser bugs** is the consistent limit, addressable
 only by interprocedural taint (T-c) or by the agent filtering + reading, which the workbench
 loop supports. The 2 inlined-away functions are an honest `-O1` coverage note: inlining erases
@@ -91,7 +91,7 @@ the symbol, so the containing function (e.g. `TIFFReadDirectory`) is where the a
 ## The honest ceiling
 
 3 of 7 libpng bugs (PNG001/002/007) are integer-limit, `setjmp`, and setup-logic bugs with
-**no dangerous call to enumerate**. No sink-based tool flags these by construction; binocular's
+**no dangerous call to enumerate**. No sink-based tool flags these by construction; hexQL's
 coverage model must *declare* them uncovered rather than imply a clean function is safe (§6.4).
 A fourth (PNG003) is an in-loop overread reached through an input-read primitive that would
 need an input-read sink category to model. The reachable ceiling for sink-based enumeration on

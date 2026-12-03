@@ -9,8 +9,8 @@ import time
 
 from fastapi.testclient import TestClient
 
-from binocular import config
-from binocular.api.app import create_app
+from hexql import config
+from hexql.api.app import create_app
 
 
 def _wait_ready(client: TestClient, job_id: str, timeout: float = 20.0) -> dict:

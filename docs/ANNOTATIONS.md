@@ -1,7 +1,7 @@
 # Phase 9 — Annotations + `read` (the RE workbench loop)
 
-Turns binocular from a query engine into a stateful workbench. Two additions on the one
-coordinate system (the binary's vaddr space) binocular already uses:
+Turns hexQL from a query engine into a stateful workbench. Two additions on the one
+coordinate system (the binary's vaddr space) hexQL already uses:
 
 - **`read(addr, len, rung)`** — directed disclosure of the bytes/disasm/decomp at an address
   (the §7.2 read-back ladder, finally in the loop).
@@ -46,7 +46,7 @@ The fact `.ddb` is immutable/read-only; annotations grow. Sibling store, same co
 ```
 store/<hash>.ddb        facts        (read-only, unchanged)
 store/<hash>.t2.json    T2 cache     (unchanged)
-store/<hash>.anno.ddb   annotations  (read-write)   ← new, binocular.store.AnnotationStore
+store/<hash>.anno.ddb   annotations  (read-write)   ← new, hexql.store.AnnotationStore
 ```
 
 Same hash ⇒ annotations auto-bind to their binary and survive re-analysis of identical bytes;
@@ -101,7 +101,7 @@ instructions (existing threat model).
 
 ## Dev phases (each ships something runnable)
 
-- **9a — Store + model.** `binocular.store.AnnotationStore` (`<hash>.anno.ddb`): add / get /
+- **9a — Store + model.** `hexql.store.AnnotationStore` (`<hash>.anno.ddb`): add / get /
   list / query / update / delete / supersede. Unit tests. *No query or API yet.*
 - **9b — Query integration (read path).** Register `annotation` entity; `Context` loads it from
   `AnnotationStore`; interval index + the `.annotations` / `annotation.function` relations;

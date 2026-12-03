@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from binocular.hashing import sha256_file
-from binocular.query import run_query
-from binocular.spine.mock import MockSpineAdapter
-from binocular.store import FactStore
+from hexql.hashing import sha256_file
+from hexql.query import run_query
+from hexql.spine.mock import MockSpineAdapter
+from hexql.store import FactStore
 
 
 @pytest.fixture

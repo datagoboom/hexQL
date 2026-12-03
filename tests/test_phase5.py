@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import pytest
 
-from binocular.bench import evaluate_case, recall_at_k, run_corpus
-from binocular.hashing import sha256_file
-from binocular.query import run_query
-from binocular.spine.mock import MockSpineAdapter
-from binocular.store import FactStore
+from hexql.bench import evaluate_case, recall_at_k, run_corpus
+from hexql.hashing import sha256_file
+from hexql.query import run_query
+from hexql.spine.mock import MockSpineAdapter
+from hexql.store import FactStore
 
 
 @pytest.fixture
@@ -48,7 +48,7 @@ def test_default_order_is_score_desc(store_sha):
 
 def test_severity_prior_is_deterministic():
     # Hold the function context fixed: category prior alone must order CMD_EXEC > MEM_ALLOC.
-    from binocular.vr.ranking import score_sink
+    from hexql.vr.ranking import score_sink
     func = {"canary": True, "maxbuf": 0, "entry_distance": 3}
     base = {"reachable": True, "source_reachable": True, "confidence": "high",
             "unbounded": False}

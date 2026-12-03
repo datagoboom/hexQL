@@ -1,4 +1,4 @@
-# binocular — a query language for binaries
+# hexQL — a query language for binaries
 
 **Status:** draft / design · **Date:** 2026-12-01 · **Backend:** radare2 (r2pipe) · **Mission:** vulnerability research (VR)
 
@@ -10,7 +10,7 @@ Binary analysis is hard for an agent because the primary artifact — disassembl
 enormous, low-level, and undifferentiated. An agent that reads assembly linearly burns
 its context on noise before it finds the one function that matters.
 
-binocular inverts that. It is a **query layer over the facts r2 can extract from a
+hexQL inverts that. It is a **query layer over the facts r2 can extract from a
 binary**, with one organizing rule:
 
 > **The disassembly is never hidden from the agent — it just doesn't need to be read
@@ -24,14 +24,14 @@ at the handful of addresses the query surfaced, with a reason already attached.
 This is progressive disclosure for reverse engineering. The lineage is repology's
 "Wiz for your repo" query language (`docs/QUERY.md` in that project): `field:value`
 qualifiers, dot-path traversal, boolean logic, trailing `order_by`/`limit`/`group_by`,
-and a typed result set whose refs point back into something expensive. binocular keeps
+and a typed result set whose refs point back into something expensive. hexQL keeps
 that shape and retargets it from source trees to binaries.
 
 ---
 
 ## 2. Core principles
 
-### 2.1 binocular is inference-free by design
+### 2.1 hexQL is inference-free by design
 
 Every piece of the system falls into one of three buckets:
 
@@ -41,16 +41,16 @@ Every piece of the system falls into one of three buckets:
 | **Heuristic** | deterministic code encoding fuzzy judgment (patterns, thresholds) | reproducible, confidence-scored, can be wrong |
 | **Inference** | needs a learned model to reason about *meaning* | non-deterministic, token-cost |
 
-**binocular is ~75% algorithm, ~25% heuristic, and 0% model inference.** It never calls
+**hexQL is ~75% algorithm, ~25% heuristic, and 0% model inference.** It never calls
 an LLM. All semantic inference — "what does this function do," "is this flow actually
 exploitable," "which sink is worth a human's time" — is deliberately left to the
-*consuming agent*, which performs it on real disassembly *at the address binocular points
+*consuming agent*, which performs it on real disassembly *at the address hexQL points
 to*.
 
 The reasons this matters:
 
-- **No inference-feeding-inference.** If binocular guessed semantically, the agent could
-  not distinguish binocular's guesses from ground truth, and the "trustworthy index"
+- **No inference-feeding-inference.** If hexQL guessed semantically, the agent could
+  not distinguish hexQL's guesses from ground truth, and the "trustworthy index"
   value proposition would collapse.
 - **Reproducible:** same binary → same query results, always.
 - **Auditable:** every T1 fact traces to a concrete r2 call.
@@ -64,7 +64,7 @@ The reasons this matters:
 The division of labor:
 
 ```
-binocular  =  deterministic facts  +  confidence-tagged heuristics      (zero model calls)
+hexQL  =  deterministic facts  +  confidence-tagged heuristics      (zero model calls)
      │ query narrows the field, points at an address, attaches a reason
      ▼
 the agent  =  all semantic inference, performed on real disassembly at that address
@@ -87,7 +87,7 @@ how repology bolted on lazily-computed `introduced_*` fields without touching it
 
 ### 2.3 Honesty is a first-class output
 
-A silently-incomplete result is the most dangerous thing a VR tool can emit. binocular
+A silently-incomplete result is the most dangerous thing a VR tool can emit. hexQL
 reports what it could and could not see (§6.4), and every derived fact that could be wrong
 carries its provenance and confidence (§6.3) so the agent can calibrate trust.
 
@@ -340,7 +340,7 @@ that; each has its own recovery technique, cost, and **confidence**, recorded on
 algo/heuristic boundary (§2.1) inside the data model: `method:import_xref` is ground truth;
 `method:idiom`/`signature` is a lead to verify. The agent filters on them
 (`sink.confidence:high` for conservative triage; drop to `method:idiom` only when hunting
-hard). binocular never presents a heuristic as a fact.
+hard). hexQL never presents a heuristic as a fact.
 
 The 20% shrinks as you spend more analysis, each rung at lower confidence. Indirect
 resolution and dlsym slicing share the **same T2 ESIL slicer** built for value fields, so
@@ -416,7 +416,7 @@ Typed result set, repology-shaped but with addresses as the payload:
 ## 10. Non-goals
 
 - Not a decompiler or a disassembler — it sits *on top of* r2 and points *into* its output.
-- No LLM / model inference inside binocular (§2.1).
+- No LLM / model inference inside hexQL (§2.1).
 - Not a soundness-guaranteed static analyzer — it is a **triage prioritizer**: presence and
   reachability are leads, not proofs. (Mirrors repology's "a triage prior, not proof.")
 - Not an exploit generator — reachability ≠ exploitability; that judgment is the agent's.
