@@ -6,7 +6,7 @@ and says why. Facts come from Ghidra; the query is the index into the disassembl
 an agent) supply the reasoning. hexQL is **inference-free** at the fact layer — it tells
 you what's there and directs you, it doesn't guess what's a bug.
 
-Design: [`docs/DESIGN_V2.md`](docs/DESIGN_V2.md) · build log: [`docs/PLAN.md`](docs/PLAN.md) ·
+Design + roadmap: [`docs/DESIGN.md`](docs/DESIGN.md) · annotation API: [`docs/ANNOTATIONS.md`](docs/ANNOTATIONS.md) ·
 real-CVE evaluation and honest limits: [`docs/MAGMA.md`](docs/MAGMA.md).
 
 ## The loop
@@ -108,4 +108,4 @@ src/hexql/
 
 Single-user, **localhost-only**, loose threat model, no auth. Analyzed binaries are untrusted
 data. Going networked requires a bearer token, per-job resource caps, and byte-upload
-ingestion — see DESIGN_V2 §3.3.
+ingestion — see DESIGN §3.2.
