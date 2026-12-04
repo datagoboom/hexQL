@@ -28,6 +28,7 @@ class QueryRequest(BaseModel):
     escalate: bool = False   # T2 provider: pcode_slice (default) -> taint_vex (angr)
     base: str | None = None  # diff context (§6.1): enables the `delta` root vs this base
     ref: str | None = None   # name-transfer source (§P6): recover stripped names from this ref
+    fid: str | None = None   # function-ID database to recover stripped names from (§P6 fiddb)
 
 
 class RecoverRequest(BaseModel):
@@ -48,6 +49,11 @@ class LineageReleaseModel(BaseModel):
 class LineageRequest(BaseModel):
     name: str
     releases: list[LineageReleaseModel]   # ordered oldest -> newest
+
+
+class FidBuildRequest(BaseModel):
+    name: str                 # database name, e.g. "glibc" / "msvcrt-14"
+    references: list[str]     # sha256 of symboled reference binaries to ingest
 
 
 class ReadRequest(BaseModel):
@@ -160,7 +166,7 @@ def create_app(cfg: config.Config | None = None) -> FastAPI:
     def query(req: QueryRequest):
         try:
             return run_query(store, req.binary, req.q, escalate=req.escalate,
-                             base=req.base, ref=req.ref)
+                             base=req.base, ref=req.ref, fid=req.fid)
         except QueryError as e:
             detail = {"error": str(e), "explain": e.payload} if e.payload else str(e)
             raise HTTPException(400, detail=detail) from e
@@ -175,6 +181,32 @@ def create_app(cfg: config.Config | None = None) -> FastAPI:
                 "names_recovered": len(names),
                 "sample": [{"addr": a, "name": v["name"], "method": v["method"]}
                            for a, v in list(names.items())[:20]]}
+
+    @app.post("/fid/build")
+    def fid_build(req: FidBuildRequest):
+        """Build/extend a reusable function-ID database from symboled references (§P6 fiddb).
+        Accumulates across calls — ingest several glibc/msvcrt builds into one database."""
+        from hexql.vr.fiddb import build_sigdb
+        if not req.references:
+            raise HTTPException(400, detail="need at least one reference binary")
+        for sha in req.references:
+            _require_binary(sha)
+        existing = store.read_fiddb(req.name)
+        new = build_sigdb(store, req.references)
+        merged = {**new, **existing}              # first/earliest name for a hash wins (stable)
+        meta = store.read_fiddb_meta(req.name)
+        sources = sorted(set(meta.get("sources", [])) | set(req.references))
+        store.write_fiddb(req.name, merged, sources)
+        return {"name": req.name, "signatures": len(merged),
+                "added": len(merged) - len(existing), "sources": sources}
+
+    @app.get("/fid/{name}")
+    def fid_info(name: str):
+        meta = store.read_fiddb_meta(name)
+        if not meta:
+            raise HTTPException(404, detail=f"no function-ID database {name}")
+        return {"name": meta.get("name", name), "signatures": meta.get("n", 0),
+                "sources": meta.get("sources", [])}
 
     @app.post("/diff")
     def diff(req: DiffRequest):

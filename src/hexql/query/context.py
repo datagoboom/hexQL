@@ -42,10 +42,11 @@ def _fold_t2_facts(sk: dict, sl: dict) -> None:
 class Context:
     def __init__(self, store: FactStore, sha256: str, provider: str = "pcode_slice",
                  ignore_annotations: bool = False, base_sha: str | None = None,
-                 ref_sha: str | None = None):
+                 ref_sha: str | None = None, fid: str | None = None):
         self.sha256 = sha256
         self.base_sha = base_sha            # diff context (§6.1): sha256 is the TARGET side
         self.ref_sha = ref_sha              # name-transfer source (§P6): recover stripped names
+        self.fid = fid                      # function-ID database to recover from (§P6, fiddb)
         self.provider = provider            # T2 slicer: pcode_slice | taint_vex (§3)
         self.escalate = False               # set by the engine; drives taint-assist ranking
         self._ignore_annotations = ignore_annotations   # facts-only mode (§9e)
@@ -70,6 +71,10 @@ class Context:
         self.names_recovered = 0
         if ref_sha:
             self._apply_recovered_names(store, ref_sha, funcs)
+        if fid:
+            # DB recovery fills only functions still default-named after the sibling transfer
+            # (a specific reference is more trustworthy than a shared-library signature DB).
+            self._apply_fid_names(store, fid, funcs)
         self._func_by_addr = {r["addr"]: r for r in funcs}
 
         self._callees: dict[int, list[dict]] = defaultdict(list)
@@ -226,6 +231,24 @@ class Context:
             recovered = recover_names(store, self.sha256, ref_sha)
         except Exception:
             return
+        self.names_recovered += self._override_names(recovered, funcs)
+
+    def _apply_fid_names(self, store: FactStore, fid: str, funcs: list[dict]) -> None:
+        """Recover FUN_* names from a function-ID database (§P6, fiddb) — the no-sibling rung.
+        Same precision contract as the sibling transfer (exact-byte-hash only, so no false sink)."""
+        from hexql.vr.fiddb import recover_from_fid
+        try:
+            db = store.read_fiddb(fid)
+            if not db:
+                return
+            recovered = recover_from_fid(store, self.sha256, db)
+        except Exception:
+            return
+        self.names_recovered += self._override_names(recovered, funcs)
+
+    def _override_names(self, recovered: dict[int, dict], funcs: list[dict]) -> int:
+        """Override default (FUN_*/thunk_FUN) names with recovered ones; returns how many. Never
+        overwrites a real name, so a recovered mapping can't mask a genuine symbol."""
         n = 0
         for f in funcs:
             rec = recovered.get(f["addr"])
@@ -234,7 +257,7 @@ class Context:
                 f["name"] = rec["name"]
                 f["name_recovered"] = rec["method"]
                 n += 1
-        self.names_recovered = n
+        return n
 
     def _mark_handlers(self, funcs: list[dict]) -> None:
         """Mark request-handler / callback entry points (§12 C1). Exported functions ∪

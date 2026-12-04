@@ -376,13 +376,16 @@ def evaluate(query: ast.Query, ctx: Context) -> dict[str, Any]:
     if limit is not None:
         rows = rows[: limit.n]
 
-    return {
+    out = {
         "type": root,
         "count": total,
         "returned": len(rows),
         "coverage": getattr(ctx, "coverage", {}),
         "items": [_item(root, ent, r) for r in rows],
     }
+    if getattr(ctx, "names_recovered", 0):   # transparency: names restored (ref sibling / fid db)
+        out["names_recovered"] = ctx.names_recovered
+    return out
 
 
 def _plan_rows(ctx: Context, root: str, expr: ast.Expr | None, has_limit: bool) -> list[dict]:

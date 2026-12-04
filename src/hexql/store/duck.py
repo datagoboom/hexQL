@@ -240,6 +240,40 @@ class FactStore:
             defs[name] = [list(r) for r in releases]
             _atomic_write_json(p, defs)
 
+    # -- function-ID databases (reusable {exact-byte-hash: name} sidecars; DESIGN §P6 fiddb) ----
+
+    def _fid_path(self, name: str) -> str:
+        safe = "".join(c for c in name if c.isalnum() or c in "-_.") or "default"
+        return os.path.join(self.store_dir, f"fid_{safe}.json")
+
+    def read_fiddb(self, name: str) -> dict[str, str]:
+        import json
+        p = self._fid_path(name)
+        if not os.path.exists(p):
+            return {}
+        try:
+            with open(p) as fh:
+                d = json.load(fh)
+            return d.get("db", {}) if d.get("ver") == SCHEMA_VERSION else {}
+        except Exception:
+            return {}
+
+    def read_fiddb_meta(self, name: str) -> dict:
+        import json
+        p = self._fid_path(name)
+        if not os.path.exists(p):
+            return {}
+        try:
+            with open(p) as fh:
+                return json.load(fh)
+        except Exception:
+            return {}
+
+    def write_fiddb(self, name: str, db: dict[str, str], sources: list[str]) -> None:
+        _atomic_write_json(self._fid_path(name),
+                           {"ver": SCHEMA_VERSION, "name": name,
+                            "sources": sources, "n": len(db), "db": db})
+
     def load_rows(self, sha256: str, table: str) -> list[dict]:
         con = self.open(sha256)
         try:
