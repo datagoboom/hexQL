@@ -194,6 +194,40 @@ class FactStore:
             json.dump({"ver": SCHEMA_VERSION, "base": base, "target": target, "diff": diff}, fh)
         os.replace(tmp, p)
 
+    # -- lineage registry (declared ordered release sequences; DESIGN §6.2) -----------------
+
+    def _lineages_path(self) -> str:
+        return os.path.join(self.store_dir, "lineages.json")
+
+    def read_lineage_def(self, name: str) -> list[tuple[str, str]] | None:
+        import json
+        p = self._lineages_path()
+        if not os.path.exists(p):
+            return None
+        try:
+            with open(p) as fh:
+                defs = json.load(fh)
+        except Exception:
+            return None
+        rel = defs.get(name)
+        return [tuple(r) for r in rel] if rel else None
+
+    def write_lineage_def(self, name: str, releases: list[tuple[str, str]]) -> None:
+        import json
+        p = self._lineages_path()
+        defs = {}
+        if os.path.exists(p):
+            try:
+                with open(p) as fh:
+                    defs = json.load(fh)
+            except Exception:
+                defs = {}
+        defs[name] = [list(r) for r in releases]
+        tmp = p + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(defs, fh)
+        os.replace(tmp, p)
+
     def load_rows(self, sha256: str, table: str) -> list[dict]:
         con = self.open(sha256)
         try:

@@ -34,6 +34,16 @@ class DiffRequest(BaseModel):
     target: str    # sha256 of the newer version
 
 
+class LineageReleaseModel(BaseModel):
+    binary: str    # sha256
+    release: str   # declared version label, e.g. "1.10.0"
+
+
+class LineageRequest(BaseModel):
+    name: str
+    releases: list[LineageReleaseModel]   # ordered oldest -> newest
+
+
 class ReadRequest(BaseModel):
     binary: str
     addr: int
@@ -155,6 +165,25 @@ def create_app(cfg: config.Config | None = None) -> FastAPI:
         from hexql.vr.diff import get_diff
         d = get_diff(store, req.base, req.target)
         return {"base": req.base, "target": req.target, "diff_coverage": d["coverage"]}
+
+    @app.post("/lineage")
+    def lineage(req: LineageRequest):
+        from hexql.vr.lineage import build_lineage
+        if len(req.releases) < 2:
+            raise HTTPException(400, detail="a lineage needs at least two releases")
+        for r in req.releases:
+            _require_binary(r.binary)
+        releases = [(r.binary, r.release) for r in req.releases]
+        store.write_lineage_def(req.name, releases)       # declared ordering is authoritative
+        return build_lineage(store, releases)
+
+    @app.get("/lineage/{name}")
+    def get_lineage(name: str):
+        from hexql.vr.lineage import build_lineage
+        releases = store.read_lineage_def(name)
+        if releases is None:
+            raise HTTPException(404, detail=f"no lineage {name}")
+        return build_lineage(store, releases)
 
     @app.post("/explain")
     def explain(req: QueryRequest):
