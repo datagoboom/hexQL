@@ -64,7 +64,9 @@ Aliases: `func`/`funcs`/`functions`→`function`, `calls`→`call`, `imports`→
 `function`.
 
 **binary** — one row. `format arch bits endian stripped static pic nx canary relro fortify
-signed entropy has_overlay baddr`. Relation: `sink_coverage`.
+signed cfg version entropy has_overlay baddr`. Relation: `sink_coverage`. On PE, `nx`=DEP,
+`pic`=ASLR, `cfg`=Control Flow Guard, `signed`=Authenticode, `version`=VS_FIXEDFILEINFO
+(e.g. `1.1.4.0`); these come from the PE header, not the ELF-centric fields.
 
 **function** — `name addr size nargs nlocals nblocks edges complexity stackframe maxbuf
 indirect_calls variadic recursive has_loop canary is_entry reachable entry_distance is_handler`.
@@ -79,9 +81,11 @@ vtable dispatch; their `callee` is unresolved/0, so they are missing call-graph 
 **import** — `name addr lib ordinal dangerous callsites` (`dangerous`/`callsites` computed).
 **export** — `name addr`.
 **symbol** — `name addr type binding demangled`.
-**string** — `value len encoding section class entropy secret_kind`. `class` ∈ `path/fmt/url/
-cmd/ascii` + `secret` (format-matched key/token) + `high_entropy` (unknown blob); `entropy` =
-Shannon bits/char; `secret_kind` = matched rule id. See [Secrets](#secrets--sensitive-data).
+**string** — `value len encoding section class entropy secret_kind`. `encoding` ∈
+`ascii/utf-16/utf-32` (wide strings are common on PE/Windows — filter `string.encoding:utf-16`);
+`class` ∈ `path/fmt/url/cmd/ascii` + `secret` (format-matched key/token) + `high_entropy`
+(unknown blob); `entropy` = Shannon bits/char; `secret_kind` = matched rule id. See
+[Secrets](#secrets--sensitive-data).
 **var** — `name kind type size is_array is_buffer is_ptr` (function-local vars).
 **block** — `addr size ninsn in_loop is_loop_header`.
 **xref** — `src dst type` (`type` ∈ call/data/jmp/…).
@@ -255,7 +259,25 @@ delta.change_kind:modified delta.function.sinks.category:MEM_COPY order_by delta
 oldest→newest, declared version labels) threads each function across all releases and returns
 per-function lifespan: `introduced_in`, `last_seen_in`, `present_in`, `changed_in`, `stable` —
 i.e. bug-bisection ("this function first appears / was last seen / changed in release X").
-`GET /lineage/{name}` recomputes a saved one.
+`GET /lineage/{name}` recomputes a saved one. The result also carries `version_check`: the
+declared label vs the version extracted from each binary (PE VERSIONINFO), with `mismatch:true`
+flagging a repackaged / mislabeled release.
+
+## Recovering stripped names (so sinks/guards reappear)
+
+Stripping removes `.symtab`, not code bytes. Two ways to put names back on `FUN_*` functions
+**before** enrichment, so name-space facts (sinks, guards, `is_handler`) reappear. Both rename
+only via precise, byte/structure-exact matching, so a recovered name can never invent a false
+sink. The response reports `names_recovered`.
+
+- **Sibling transfer** — `/query {binary:<stripped>, ref:<symboled sha>, q:...}`. Transfers names
+  from one symboled reference (an un-stripped release or sibling build) by exact/CFG match.
+- **FID database** — a reusable `{exact-byte-hash → name}` DB accumulated from many symboled
+  references (several glibc/msvcrt/openssl builds), for a stripped binary with *no* specific
+  sibling. Build/extend: `POST /fid/build {name, references:[sha,…]}` → `{signatures, added}`.
+  Inspect: `GET /fid/{name}`. Use: `/query {binary:<stripped>, fid:"<name>", q:...}`. Exact-hash
+  only (byte-identical ⇒ correct name); fills functions still anonymous after a sibling transfer.
+  Coverage stays honest — `symbols` remains `stripped`, `overall` may rise `low→partial`.
 
 ## Clauses
 

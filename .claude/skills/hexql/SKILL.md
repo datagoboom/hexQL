@@ -82,6 +82,13 @@ curl -s -XPOST $B/query -H 'content-type: application/json' \
 
 # lineage (full history): POST /lineage {name, releases:[{binary,release}]} (ordered oldest->
 # newest) -> per-function introduced_in/last_seen_in/changed_in (bug bisection). GET /lineage/<name>.
+
+# 7. stripped names back (so sinks/guards reappear): add `ref:<symboled sha>` to recover from a
+#    sibling, or build a reusable FID db and add `fid:"<name>"`:
+curl -s -XPOST $B/fid/build -H 'content-type: application/json' \
+     -d '{"name":"glibc","references":["<SYMBOLED_SHA>"]}'   # -> {signatures, added}
+curl -s -XPOST $B/query -H 'content-type: application/json' \
+     -d '{"binary":"<STRIPPED_SHA>","fid":"glibc","q":"sink order_by score desc"}'  # names_recovered reported
 ```
 
 Every `/query` result also carries a `coverage` object — read it. `overall` is

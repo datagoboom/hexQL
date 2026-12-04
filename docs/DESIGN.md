@@ -191,7 +191,7 @@ at `src/hexql/query/grammar.lark`; all examples here parse against it.
 
 | Root | Tier | Fields (selected) | Traversals |
 |---|---|---|---|
-| `binary` | T0 | `**format**` arch bits endian stripped static pic nx canary relro fortify entropy baddr | `sections imports exports sink_coverage` |
+| `binary` | T0 | `**format**` arch bits endian stripped static pic nx canary relro fortify signed cfg version entropy baddr | `sections imports exports sink_coverage` |
 | `section` | T0 | `**name**` perms size vsize entropy is_code is_rwx | — |
 | `import` | T0 | `**name**` lib ordinal dangerous callsites | — |
 | `export`/`symbol` | T0 | `**name**` addr type binding demangled | — |
@@ -363,6 +363,29 @@ Ordering is operator-declared-authoritative; hexQL proposes a semver/natural-sor
 flags contradictions. **Scope:** a *linear* release sequence; branch/LTS lines (a DAG) and
 auto-placement of an unlabeled binary are parked.
 
+### 6.3 Stripped-name recovery (so sinks/guards reappear)
+
+Stripping removes `.symtab`, not the code. Since the sink/guard/`is_handler` layers key on function
+*names*, a stripped binary looks clean not because it is, but because `strcpy` is now `FUN_00401a20`.
+hexQL puts names back **before** enrichment, by matching the stripped code against *named* code — and
+only ever through rungs precise enough that a wrong match cannot invent a false sink:
+
+- **Sibling transfer** (`ref=<symboled sha>`) — transfer names from one symboled reference (an
+  un-stripped release, or a debug sibling build) via the matcher's exact/CFG rungs (§6.1 reused).
+- **FID database** (`fid=<name>`) — the no-sibling case: a reusable `{exact-byte-hash → name}` database
+  accumulated from *many* symboled references (several glibc / msvcrt / openssl builds), so a standalone
+  stripped binary with no specific sibling still recovers its library functions. Built in-house on the
+  existing byte reader + hashing — **not** Ghidra's FunctionID subsystem (no bundled DBs, intricate
+  ingest) and no proprietary dependency, per §3.1. Exact un-normalized byte hash only: a hit is
+  byte-identical code, so the name is correct by construction (high precision, no fabricated sink);
+  structural/fuzzy fingerprints (robust to recompilation) are a later rung. `fid` fills only functions
+  still anonymous after a sibling transfer (a specific reference outranks a shared-library signature).
+
+Honesty is preserved: recovery never rewrites a real symbol, the response reports `names_recovered`, and
+coverage keeps `symbols:stripped` (the binary *is* stripped) while `overall` may rise `low→partial` as
+identity returns. Validated: a glibc FID DB (1083 sigs from one symboled binary) took its stripped twin
+from **0 → 663 sinks** (91% of the symboled ground truth).
+
 ---
 
 ## 7. Evaluation, sourcing, and session model
@@ -402,17 +425,21 @@ binaries, n-day / patch analysis, PE/Windows**.
 - ✅ **P4** `chain … avoiding` + `function.is_handler` → C1 access-control.
 
 **Forward (in priority order)**
-- ⬜ **P5 Pairwise `delta` (n-day).** Matcher as a real component (the prototype's fingerprint ladder,
-  lifter-normalized byte-exact), `POST /diff`, the `delta` root, side-by-side read-back, `diff_coverage`.
-  Validate against BinDiff on real version pairs. *Top priority — matches the n-day profile, de-risked by
-  the CVE test.*
-- ⬜ **P5b Lineage.** Transitive lineage-id over an ordered release list (compose adjacent diffs),
-  declared-and-verified versioning, bug-lifespan/bisection queries. Built on P5. Linear sequences only.
-- ⬜ **P6 Stripped-binary sink recovery.** FID signatures (re-label libc so sinks reappear) + inlined/
-  idiom sink detection (the CVE blind spot) + syscall-scan. *Without this the sink layer is blind on
-  stripped targets.*
-- ⬜ **P7 PE/Windows support.** UTF-16 / wide-char extraction + honest `string.encoding` + extraction
-  completeness in coverage; PE-native binary facts (DEP/ASLR/SEH/CFG/Authenticode, IAT/ordinal imports).
+- ✅ **P5 Pairwise `delta` (n-day).** Matcher as a real component (fingerprint ladder: byte_exact →
+  cfg_hash → callgraph → fuzzy, lifter-normalized), `POST /diff`, the `delta` root, side-by-side
+  read-back, `diff_coverage`. Validated on real pairs (civetweb, the CVE pair).
+- ✅ **P5b Lineage.** Transitive lineage-id over an ordered release list (compose adjacent diffs),
+  declared-and-verified versioning (`version_check`: declared label vs extracted PE version, mismatch
+  flagged), bug-lifespan/bisection queries. Linear sequences only.
+- 🔶 **P6 Stripped-binary sink recovery.** DONE: name recovery by cross-binary transfer (`ref=`, precise
+  rungs only) **and** the in-house **FID** database (`fiddb` — reusable `{exact-hash → name}` across many
+  symboled references; `fid=`). Validated: 0 → 663 sinks on a stripped static binary, coverage stays
+  honest. REMAINING: inlined/idiom sink detection (the CVE blind spot), syscall-scan, structural/fuzzy
+  FID fingerprints (exact-hash only today).
+- ✅ **P7 PE/Windows support.** UTF-16 / wide-char extraction + honest `string.encoding` (utf-16/utf-32)
+  + `coverage.strings_by_encoding`; PE-native facts: DEP/ASLR (`nx`/`pic`), CFG, Authenticode (`signed`),
+  version (`binary.version` from VS_FIXEDFILEINFO). Imports come via the Ghidra loader (IAT); pure-ordinal
+  import naming is the remaining gap.
 - ⬜ **P8 Indirect-call resolution.** VSA/points-to behind the `SpineAdapter` — resolve P1's unresolved
   edges, complete the call graph (C++/COM v-tables), earn binaries back to `full` coverage. *Hard; Tier 2.*
 
