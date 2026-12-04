@@ -289,13 +289,29 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
 
 
 def _coverage(binary: dict, funcs: list[dict]) -> dict:
-    stripped = bool(binary.get("stripped"))
     static = bool(binary.get("static"))
     entropy = float(binary.get("entropy") or 0.0)
     signatures = "none"        # FID application is a Ghidra-side step (coded, not in mock)
     indirect_total = sum(int(f.get("indirect_calls") or 0) for f in funcs)
     indirect_resolved = 0
     packed = entropy > 7.2
+
+    # Symbols honesty from the actual function naming, not just the adapter's `stripped` flag.
+    # A dynamically-linked stripped binary keeps its dynamic symbols and Ghidra recovers PLT /
+    # analyzer names, so the flag under-reports (a fully stripped civetweb reads ~0.35 auto-named,
+    # under any single threshold). Classify by the auto-named (FUN_*) fraction into a THREE-state
+    # signal so "symbols: present" never lies on a stripped target.
+    total = len(funcs)
+    autonamed = sum(1 for f in funcs if (f.get("name") or "").startswith("FUN_"))
+    frac_auto = (autonamed / total) if total else 0.0
+    named_ratio = round(1 - frac_auto, 3)
+    if bool(binary.get("stripped")) or frac_auto >= 0.5:
+        symbols = "stripped"
+    elif frac_auto >= 0.15:
+        symbols = "partial"          # local symbols lost; names only partially recovered
+    else:
+        symbols = "present"
+    stripped = symbols != "present"
 
     reasons: list[str] = []
     if packed:
@@ -310,7 +326,8 @@ def _coverage(binary: dict, funcs: list[dict]) -> dict:
                        "are not visible; sink inventory is unreliable")
     elif stripped and signatures == "none":
         overall = "partial"
-        reasons.append("stripped local symbols, no signatures applied")
+        reasons.append(f"symbols {symbols} ({named_ratio:.0%} named), no signatures applied — "
+                       "name-based recovery is incomplete")
     else:
         overall = "full"
     if indirect_total > indirect_resolved:
@@ -325,7 +342,7 @@ def _coverage(binary: dict, funcs: list[dict]) -> dict:
 
     return {
         "overall": overall, "linkage": "static" if static else "dynamic",
-        "symbols": "stripped" if stripped else "present", "signatures": signatures,
+        "symbols": symbols, "named_ratio": named_ratio, "signatures": signatures,
         "indirect_total": indirect_total, "indirect_resolved": indirect_resolved,
         "packed": packed, "dict_version": DICT_VERSION, "reasons": reasons,
     }

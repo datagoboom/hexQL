@@ -107,3 +107,13 @@ def test_coverage_degrades():
                      [{"indirect_calls": 3}])["overall"] == "partial"
     assert _coverage({"static": False, "stripped": False, "entropy": 6.0},
                      [{"indirect_calls": 0}])["overall"] == "full"
+    # symbols honesty from the auto-named fraction, not just the adapter flag: a stripped binary
+    # where Ghidra recovered most names (flag says not-stripped) must still read partial, not a
+    # false "present" (the civetweb-stripped kink: 0.35 auto-named slipped under any threshold).
+    partial = _coverage({"static": False, "stripped": False, "entropy": 6.0},
+                        [{"name": f"FUN_{i:x}"} for i in range(35)] + [{"name": f"r{i}"} for i in range(65)])
+    assert partial["symbols"] == "partial" and partial["overall"] == "partial"
+    assert partial["named_ratio"] == 0.65
+    mostly = _coverage({"static": False, "stripped": False, "entropy": 6.0},
+                       [{"name": f"FUN_{i:x}"} for i in range(60)] + [{"name": "x"} for _ in range(40)])
+    assert mostly["symbols"] == "stripped"
