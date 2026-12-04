@@ -140,6 +140,8 @@ class FactStore:
                 "SELECT sha256,path,format,arch,bits,endian,stripped,function_count "
                 "FROM bininfo LIMIT 1"
             ).fetchone()
+        except Exception:
+            return None            # not a binary fact store (e.g. a sidecar) — not an error
         finally:
             con.close()
         return StoredBinary(*row) if row else None
@@ -240,8 +242,14 @@ class FactStore:
     def list_binaries(self) -> list[StoredBinary]:
         out: list[StoredBinary] = []
         for fn in sorted(os.listdir(self.store_dir)):
-            if fn.endswith(".ddb"):
-                s = self.summary(fn[:-4])
-                if s:
-                    out.append(s)
+            # a binary fact store is "<64-hex-sha>.ddb" — not the "<sha>.anno.ddb" annotation
+            # DB (which has no bininfo table) nor any other sidecar that happens to end .ddb
+            if not fn.endswith(".ddb") or fn.endswith(".anno.ddb"):
+                continue
+            sha = fn[:-4]
+            if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha.lower()):
+                continue
+            s = self.summary(sha)
+            if s:
+                out.append(s)
         return out
