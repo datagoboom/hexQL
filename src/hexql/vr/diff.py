@@ -54,9 +54,13 @@ def _byte_reader(path: str | None, baddr: int):
     segs = _elf_load_segments(data)
     if segs is None:
         return None
+    # ELF's own image base = lowest LOAD vaddr: 0 for PIE, ~0x400000 for a non-PIE ET_EXEC.
+    # Ghidra addr = elf_vaddr + (baddr - elf_base), so elf_vaddr = gaddr - baddr + elf_base.
+    # (PIE: elf_base 0 -> gaddr-baddr; non-PIE: cancels baddr, elf_vaddr == gaddr.)
+    elf_base = min(v for v, _o, _f in segs)
 
     def read(gaddr: int, size: int) -> bytes:
-        va = gaddr - baddr                       # Ghidra addr -> ELF vaddr (image base rebased)
+        va = gaddr - baddr + elf_base
         for p_vaddr, p_offset, p_filesz in segs:
             if p_vaddr <= va < p_vaddr + p_filesz:
                 fo = p_offset + (va - p_vaddr)
