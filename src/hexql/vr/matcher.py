@@ -46,7 +46,8 @@ class FuncSig:
     indirect_calls: int
     callees: set[int] = field(default_factory=set)
     callers: set[int] = field(default_factory=set)
-    raw: str = ""     # sha1 of (normalized) bytes, set by the caller if a byte reader exists
+    raw: str = ""        # sha1 of NORMALIZED bytes (rel32 masked) — used for matching/recall
+    raw_exact: str = ""  # sha1 of UN-normalized bytes — used only to prove change_kind:identical
 
     @classmethod
     def from_rows(cls, funcs: list[dict], calls: list[dict]) -> dict[int, "FuncSig"]:
@@ -106,11 +107,14 @@ def match(base: dict[int, FuncSig], tgt: dict[int, FuncSig]) -> DiffResult:
 
     def record(ta: int, ba: int, method: str):
         b, t = base[ba], tgt[ta]
-        if method == "byte_exact":
+        # change_kind:identical requires UN-normalized byte equality. byte_exact buckets on
+        # NORMALIZED bytes (so a function whose only change is a redirected internal call still
+        # matches — recall), but that is a real, if tiny, modification — not "identical" (§6.1).
+        if b.raw_exact and t.raw_exact and b.raw_exact == t.raw_exact:
             kind, sim, churn = "identical", 100, 0
         else:
             sim, churn = _similarity_churn(b, t)
-            kind = "identical" if (b.raw and t.raw and b.raw == t.raw) else "modified"
+            kind = "modified"
         matched[ta] = Match(ta, ba, method, kind, sim, churn)
         used_base.add(ba)
 
@@ -196,11 +200,14 @@ def match(base: dict[int, FuncSig], tgt: dict[int, FuncSig]) -> DiffResult:
             if not nn or nn[0][0] > _FUZZ_MAX:
                 continue
             if len(nn) > 1 and nn[1][0] <= nn[0][0] * (1 + _FUZZ_MARGIN):
-                continue                              # ambiguous (incl. a distance tie): don't guess
+                continue                              # target-side ambiguity: don't guess
             ba = nn[0][1]
             bn = b_near.get(ba)
             if ba in used_base or not bn or bn[0][1] != ta:   # must be mutual nearest
                 continue
+            if len(bn) > 1 and bn[1][0] <= bn[0][0] * (1 + _FUZZ_MARGIN):
+                continue                              # base-side ambiguity (one base, two near
+                                                      # targets): also a guess — leave unmatched
             record(ta, ba, "fuzzy")
 
     added = [a for a in tgt if a not in matched]

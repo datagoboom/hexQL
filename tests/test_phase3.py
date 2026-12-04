@@ -117,3 +117,12 @@ def test_coverage_degrades():
     mostly = _coverage({"static": False, "stripped": False, "entropy": 6.0},
                        [{"name": f"FUN_{i:x}"} for i in range(60)] + [{"name": "x"} for _ in range(40)])
     assert mostly["symbols"] == "stripped"
+    # PARTIAL name recovery must NOT flip a still-blind binary to full (audit #3): transferring
+    # SOME names sets signatures!="none", but 34% still FUN_* -> coverage must stay partial, never
+    # read "full". Gate is residual blindness (symbols/named_ratio), not whether any name was recovered.
+    rec = [{"name": f"FUN_{i:x}"} for i in range(34)] + \
+          [{"name": "rec", "name_recovered": "byte_exact"} for _ in range(66)]
+    cov = _coverage({"static": False, "stripped": False, "entropy": 6.0}, rec)
+    assert cov["signatures"].startswith("transferred") and cov["overall"] == "partial"
+    # a static binary with partial recovery stays low/partial — never full (inlined libc still blind)
+    assert _coverage({"static": True, "stripped": False, "entropy": 6.0}, rec)["overall"] != "full"

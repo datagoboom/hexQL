@@ -79,6 +79,16 @@ def _num(v: ast.Value) -> int | None:
         return None
 
 
+def _fnum(v: ast.Value) -> float | None:
+    """Parse a numeric literal as float (for `num` fields like entropy — `4.5` is valid)."""
+    if v.num is not None:
+        return float(v.num)
+    try:
+        return float(v.raw)
+    except (ValueError, TypeError):
+        return None
+
+
 def _as_bool(v: ast.Value) -> bool | None:
     s = v.raw.lower()
     if s in ("true", "1", "yes"):
@@ -111,11 +121,11 @@ def _match_scalar(fv: Any, kind: str, m: ast.Matcher) -> bool:
         return re.search(value.raw, str(fv if fv is not None else ""), re.IGNORECASE) is not None
     # numeric compares
     if op in (">", ">=", "<", "<="):
-        n = _num(value)
+        n = _fnum(value) if kind == "num" else _num(value)
         if n is None or fv is None:
             return False
         try:
-            fvn = int(fv)
+            fvn = float(fv) if kind == "num" else int(fv)
         except (TypeError, ValueError):
             return False
         return {">": fvn > n, ">=": fvn >= n, "<": fvn < n, "<=": fvn <= n}[op]
@@ -128,6 +138,12 @@ def _match_scalar(fv: Any, kind: str, m: ast.Matcher) -> bool:
 
 
 def _eq(fv: Any, kind: str, value: ast.Value, colon: bool = False) -> bool:
+    if kind == "num":
+        n = _fnum(value)
+        try:
+            return n is not None and float(fv) == n
+        except (TypeError, ValueError):
+            return False
     if kind == "int":
         n = _num(value)
         try:

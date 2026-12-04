@@ -308,7 +308,7 @@ def _coverage(binary: dict, funcs: list[dict]) -> dict:
     total = len(funcs)
     autonamed = sum(1 for f in funcs if (f.get("name") or "").startswith("FUN_"))
     frac_auto = (autonamed / total) if total else 0.0
-    named_ratio = round(1 - frac_auto, 3)
+    named_ratio = round(1 - frac_auto, 3) if total else 0.0   # no funcs -> 0 named, not vacuous 1.0
     if bool(binary.get("stripped")) or frac_auto >= 0.5:
         symbols = "stripped"
     elif frac_auto >= 0.15:
@@ -317,23 +317,28 @@ def _coverage(binary: dict, funcs: list[dict]) -> dict:
         symbols = "present"
     stripped = symbols != "present"
 
+    # Grade on RESIDUAL BLINDNESS (symbols/named_ratio — which already reflect any name
+    # recovery), NOT on `signatures`. A single transferred name must not flip a still-stripped
+    # binary to `full`: recovery lifts the grade only to the extent names are actually recovered.
     reasons: list[str] = []
     if packed:
         overall = "low"
         reasons.append("high entropy — possibly packed; static enumeration unreliable")
-    elif static and signatures == "none":
+    elif static and symbols != "present":
         # inlined libc: dangerous-API sinks have no import to join against (§6.1) and are
-        # invisible until FunctionID signatures re-label them. A '0 sinks' result here means
-        # "couldn't see", not "clean".
-        overall = "low"
-        reasons.append("statically linked, no signatures applied — inlined libc sinks "
-                       "are not visible; sink inventory is unreliable")
-    elif stripped and signatures == "none":
+        # invisible until the internal functions are named. '0 sinks' here = "couldn't see".
+        overall = "low" if named_ratio < 0.5 else "partial"
+        reasons.append(f"statically linked, symbols {symbols} ({named_ratio:.0%} named) — "
+                       f"inlined libc sinks are {'largely ' if named_ratio < 0.5 else ''}"
+                       "invisible; sink inventory is unreliable")
+    elif symbols != "present":
         overall = "partial"
-        reasons.append(f"symbols {symbols} ({named_ratio:.0%} named), no signatures applied — "
-                       "name-based recovery is incomplete")
+        reasons.append(f"symbols {symbols} ({named_ratio:.0%} named) — name-based recovery "
+                       "incomplete; some sinks remain anonymous")
     else:
         overall = "full"
+    if recovered:
+        reasons.append(f"{recovered} names transferred from a reference")
     if indirect_total > indirect_resolved:
         reasons.append(f"{indirect_total - indirect_resolved} indirect calls unresolved")
         # Honesty (§6.4): an unresolved indirect call is a *missing call-graph edge*, so

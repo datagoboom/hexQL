@@ -185,6 +185,9 @@ class _Build(Transformer):
     def intval(self, c):
         return Value("int", str(c[0]), int(str(c[0])))
 
+    def floatval(self, c):
+        return Value("num", str(c[0]))   # raw "4.5"; _fnum parses it for num-kind fields
+
     def bare_val(self, c):
         return Value("bareword", str(c[0]))
 

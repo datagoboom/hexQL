@@ -8,9 +8,25 @@ names avoid DuckDB reserved words (`imports`/`exports` -> `imports_`/`exports_`,
 from __future__ import annotations
 
 import os
+import threading
+import uuid
 from dataclasses import dataclass
 
 import duckdb
+
+
+def _atomic_write_json(path: str, obj: dict) -> None:
+    """Write JSON to `path` atomically via a per-call unique temp (concurrent writers of the
+    same path must not share one `.tmp`, or they race os.replace -> FileNotFoundError)."""
+    import json
+    tmp = f"{path}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(tmp, "w") as fh:
+            json.dump(obj, fh)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 from hexql.spine.adapter import Entities
 
@@ -99,6 +115,7 @@ class FactStore:
     def __init__(self, store_dir: str):
         self.store_dir = store_dir
         os.makedirs(store_dir, exist_ok=True)
+        self._lineage_lock = threading.Lock()   # serialize the lineages.json read-modify-write
 
     def path_for(self, sha256: str) -> str:
         return os.path.join(self.store_dir, f"{sha256}.ddb")
@@ -134,16 +151,18 @@ class FactStore:
     def summary(self, sha256: str) -> StoredBinary | None:
         if not self.exists(sha256):
             return None
-        con = self.open(sha256)
+        con = None
         try:
+            con = self.open(sha256)   # a corrupt/incompatible .ddb raises here — must be inside try
             row = con.execute(
                 "SELECT sha256,path,format,arch,bits,endian,stripped,function_count "
                 "FROM bininfo LIMIT 1"
             ).fetchone()
         except Exception:
-            return None            # not a binary fact store (e.g. a sidecar) — not an error
+            return None            # not a readable binary fact store (sidecar/corrupt) — not an error
         finally:
-            con.close()
+            if con is not None:
+                con.close()
         return StoredBinary(*row) if row else None
 
     # -- durable T2 cache (sidecar JSON; avoids DuckDB single-writer on the main file) ------
@@ -164,12 +183,7 @@ class FactStore:
             return {}
 
     def write_t2(self, sha256: str, entries: dict) -> None:
-        import json
-        p = self._t2_path(sha256)
-        tmp = p + ".tmp"
-        with open(tmp, "w") as fh:
-            json.dump({"ver": SCHEMA_VERSION, "entries": entries}, fh)
-        os.replace(tmp, p)
+        _atomic_write_json(self._t2_path(sha256), {"ver": SCHEMA_VERSION, "entries": entries})
 
     # -- durable patch-diff cache (pair-keyed sidecar; DESIGN §6.1) --------------------------
 
@@ -189,12 +203,8 @@ class FactStore:
             return None
 
     def write_diff(self, base: str, target: str, diff: dict) -> None:
-        import json
-        p = self._diff_path(base, target)
-        tmp = p + ".tmp"
-        with open(tmp, "w") as fh:
-            json.dump({"ver": SCHEMA_VERSION, "base": base, "target": target, "diff": diff}, fh)
-        os.replace(tmp, p)
+        _atomic_write_json(self._diff_path(base, target),
+                           {"ver": SCHEMA_VERSION, "base": base, "target": target, "diff": diff})
 
     # -- lineage registry (declared ordered release sequences; DESIGN §6.2) -----------------
 
@@ -217,18 +227,16 @@ class FactStore:
     def write_lineage_def(self, name: str, releases: list[tuple[str, str]]) -> None:
         import json
         p = self._lineages_path()
-        defs = {}
-        if os.path.exists(p):
-            try:
-                with open(p) as fh:
-                    defs = json.load(fh)
-            except Exception:
-                defs = {}
-        defs[name] = [list(r) for r in releases]
-        tmp = p + ".tmp"
-        with open(tmp, "w") as fh:
-            json.dump(defs, fh)
-        os.replace(tmp, p)
+        with self._lineage_lock:              # serialize the read-modify-write (lost-update safety)
+            defs = {}
+            if os.path.exists(p):
+                try:
+                    with open(p) as fh:
+                        defs = json.load(fh)
+                except Exception:
+                    defs = {}
+            defs[name] = [list(r) for r in releases]
+            _atomic_write_json(p, defs)
 
     def load_rows(self, sha256: str, table: str) -> list[dict]:
         con = self.open(sha256)

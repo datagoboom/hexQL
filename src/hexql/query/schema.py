@@ -41,7 +41,7 @@ ENTITIES: dict[str, Entity] = {
         "endian": Scalar("str"), "stripped": Scalar("bool"), "static": Scalar("bool"),
         "pic": Scalar("bool"), "nx": Scalar("bool"), "canary": Scalar("bool"),
         "relro": Scalar("enum"), "fortify": Scalar("bool"), "signed": Scalar("bool"),
-        "entropy": Scalar("int"), "has_overlay": Scalar("bool"), "baddr": Scalar("int"),
+        "entropy": Scalar("num"), "has_overlay": Scalar("bool"), "baddr": Scalar("int"),
     }, {
         "sink_coverage": Relation("coverage", collection=False),
     }),
@@ -68,7 +68,7 @@ ENTITIES: dict[str, Entity] = {
     }),
     "section": Entity("section", "name", "sections", {
         "name": Scalar("str"), "perms": Scalar("enum"), "size": Scalar("int"),
-        "vsize": Scalar("int"), "entropy": Scalar("int"), "is_code": Scalar("bool"),
+        "vsize": Scalar("int"), "entropy": Scalar("num"), "is_code": Scalar("bool"),
         "is_rwx": Scalar("bool"),
     }),
     "import": Entity("import", "name", "imports_", {
@@ -89,7 +89,7 @@ ENTITIES: dict[str, Entity] = {
         "class": Scalar("enum", col="cls"),
         # sensitive-data classification (computed in vr.enrich, §6): Shannon entropy and the
         # matched secret-format rule id (`secret` class) — over_approx leads.
-        "entropy": Scalar("int"), "secret_kind": Scalar("str"),
+        "entropy": Scalar("num"), "secret_kind": Scalar("str"),
     }),
     "var": Entity("var", "name", "fvars", {
         "name": Scalar("str"), "kind": Scalar("enum"), "type": Scalar("str"),

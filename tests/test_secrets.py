@@ -102,3 +102,23 @@ def test_secret_queryable(store_with_secret):
     assert run_query(store, sha, "string.secret_kind:aws*")["count"] >= 1
     # entropy field is populated and comparable
     assert run_query(store, sha, "string.entropy>2")["count"] >= 1
+
+
+def test_entropy_fractional_comparison(tmp_path):
+    # audit #5: string.entropy holds a float; the int-truncation bug silently dropped a 4.61-
+    # entropy blob from `> 4` (int(4.61)=4 > 4 = False), and fractional thresholds didn't parse.
+    binp = tmp_path / "b.bin"
+    binp.write_bytes(b"\x7fELF" + b"\x00" * 4096)
+    sha = sha256_file(str(binp))
+    ents = MockSpineAdapter().analyze(str(binp), sha)
+    blob = "dGhpcyBpcyBhIHZlcnkgbG9uZyBoaWdoIGVudHJvcHkgYmxvYg=="   # Shannon entropy ~4.61
+    ents.strings.append(StringLit(value=blob, length=len(blob), encoding="ascii",
+                                  section=None, cls="ascii"))
+    store = FactStore(str(tmp_path / "store"))
+    store.write(ents)
+
+    def vals(q):
+        return {(i["fields"].get("value") or "") for i in run_query(store, sha, q)["items"]}
+    assert blob in vals("string.entropy>4")        # 4.61 > 4 — was dropped by int truncation
+    assert blob in vals("string.entropy>4.5")      # fractional threshold parses + compares as float
+    assert blob not in vals("string.entropy>4.9")  # 4.61 < 4.9

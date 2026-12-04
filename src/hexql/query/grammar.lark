@@ -51,6 +51,7 @@ cclause: MAXHOPS INT        -> maxhops
 value: ESCAPED_STRING -> dstr
      | SINGLE         -> sstr
      | HEX            -> hexval
+     | FLOAT          -> floatval
      | INT            -> intval
      | BAREWORD       -> bare_val
 
@@ -75,6 +76,7 @@ ROOT.5: "binary" | "section" | "segment" | "import" | "export" | "symbol"
 OP.4: "!=" | ">=" | "<=" | "=~" | "=" | "~" | ">" | "<"
 HEX.3: /0x[0-9a-fA-F]+/
 RANGE.3: /(0x[0-9a-fA-F]+|\d+)\.\.(0x[0-9a-fA-F]+|\d+)/
+FLOAT.3: /\d+\.\d+/
 INT.2: /\d+/
 NAME.1: /[a-z_][a-z0-9_]*/
 BAREWORD.0: /[A-Za-z0-9_.*?\/@+-]+/

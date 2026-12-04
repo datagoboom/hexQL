@@ -26,6 +26,8 @@ _PROVENANCE = {
 
 def _elf_load_segments(data: bytes):
     """(p_vaddr, p_offset, p_filesz) for each PT_LOAD of a little-endian ELF64, or None."""
+    if len(data) < 0x40:                                         # too small for an ELF64 header
+        return None
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:   # ELF, 64-bit, little-endian
         return None
     e_phoff = struct.unpack_from("<Q", data, 0x20)[0]
@@ -80,7 +82,8 @@ def _load_sigs(store, sha: str) -> dict[int, FuncSig]:
             if f.size > 0:
                 b = reader(a, f.size)
                 if b:
-                    f.raw = byte_hash(b)
+                    f.raw = byte_hash(b)                       # normalized — for matching
+                    f.raw_exact = byte_hash(b, normalize=False)  # un-normalized — for `identical`
     return sigs
 
 

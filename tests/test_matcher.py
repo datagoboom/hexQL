@@ -5,22 +5,22 @@ from __future__ import annotations
 from hexql.vr.matcher import FuncSig, byte_hash, match, normalize_elf
 
 
-def _f(addr, *, raw="", nblocks=1, edges=0, nargs=0, complexity=1, size=16, stackframe=0,
-       maxbuf=0, indirect_calls=0, name=""):
+def _f(addr, *, raw="", raw_exact="", nblocks=1, edges=0, nargs=0, complexity=1, size=16,
+       stackframe=0, maxbuf=0, indirect_calls=0, name=""):
     return FuncSig(addr=addr, name=name, size=size, nblocks=nblocks, edges=edges, nargs=nargs,
                    complexity=complexity, stackframe=stackframe, maxbuf=maxbuf,
-                   indirect_calls=indirect_calls, raw=raw)
+                   indirect_calls=indirect_calls, raw=raw, raw_exact=raw_exact)
 
 
 def test_classification_ladder():
     base = {
-        1: _f(1, raw="rA", nblocks=3, edges=3, nargs=1, complexity=1, size=16),   # identical
+        1: _f(1, raw="rA", raw_exact="xA", nblocks=3, edges=3, nargs=1, complexity=1, size=16),  # identical
         2: _f(2, raw="rB", nblocks=5, edges=6, nargs=2, complexity=2, size=48),   # modified
         3: _f(3, raw="rC", nblocks=9, edges=12, nargs=0, complexity=4, size=128), # removed
         4: _f(4, raw="rD", nblocks=7, edges=8, nargs=3, complexity=3, size=64),   # modified
     }
     tgt = {
-        11: _f(11, raw="rA", nblocks=3, edges=3, nargs=1, complexity=1, size=16),  # == base 1
+        11: _f(11, raw="rA", raw_exact="xA", nblocks=3, edges=3, nargs=1, complexity=1, size=16),  # == base 1 (same bytes)
         12: _f(12, raw="rBx", nblocks=5, edges=6, nargs=2, complexity=2, size=48), # cfg == base 2
         14: _f(14, raw="rDx", nblocks=7, edges=8, nargs=3, complexity=3, size=64), # cfg == base 4
         15: _f(15, raw="rE", nblocks=11, edges=15, nargs=4, complexity=5, size=200),  # added
@@ -40,6 +40,18 @@ def test_classification_ladder():
     assert cov["change_kinds"] == {"identical": 1, "modified": 2}
 
 
+def test_normalized_match_is_modified_not_identical():
+    # byte_exact buckets on NORMALIZED bytes (same callee-masked hash) but the UN-normalized
+    # bytes differ (a redirected internal call) -> a real tiny change, must NOT read identical (#10)
+    base = {1: _f(1, raw="N", raw_exact="EXACT_A", nblocks=4, edges=5, size=40)}
+    tgt = {11: _f(11, raw="N", raw_exact="EXACT_B", nblocks=4, edges=5, size=40)}
+    r = match(base, tgt)
+    assert r.matched[11].method == "byte_exact"       # still the right correspondence (same fn)
+    assert r.matched[11].change_kind == "modified"    # but NOT "identical" — bytes actually differ
+    # (structural similarity stays 100 here: identical CFG, only a call target moved — that nuance
+    #  is correct; the fix is the change_kind label, not the similarity score)
+
+
 def test_fuzzy_margin_gate_leaves_ambiguous_unmatched():
     # two base candidates with identical features -> a target near both is ambiguous: don't guess
     base = {1: _f(1, nblocks=4, edges=5, size=40), 2: _f(2, nblocks=4, edges=5, size=40)}
@@ -47,6 +59,16 @@ def test_fuzzy_margin_gate_leaves_ambiguous_unmatched():
     r = match(base, tgt)
     assert 11 in r.added                 # left unmatched (honest), not guessed into a wrong pair
     assert set(r.removed) == {1, 2}
+
+
+def test_fuzzy_base_side_tie_also_unmatched():
+    # one base equidistant to TWO unmatched targets: the base-side gate must also refuse (#1).
+    # Before the fix the matcher guessed base1<->tgt11 and falsely labelled tgt12 'added'.
+    base = {1: _f(1, nblocks=4, edges=5, size=40), 9: _f(9, nblocks=12, edges=20, size=300)}
+    tgt = {11: _f(11, nblocks=4, edges=5, size=40), 12: _f(12, nblocks=4, edges=5, size=40)}
+    r = match(base, tgt)
+    assert 11 in r.added and 12 in r.added    # both left unmatched, neither guessed
+    assert 1 in r.removed
 
 
 def test_unmatched_is_the_honest_bucket():

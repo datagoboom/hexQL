@@ -26,9 +26,12 @@ SECRET_DICT_VERSION = "gitleaks-v8.30.1"
 _RULES_PATH = os.path.join(os.path.dirname(__file__), "secret_rules", "gitleaks.toml")
 
 # high-entropy fallback: a tokenish blob with no format match is a low-confidence candidate.
-HIGH_ENTROPY_MIN = 4.5       # Shannon bits/char (base64/hex secrets land ~4.5-6)
+HIGH_ENTROPY_MIN = 4.5       # Shannon bits/char — base64/binary blobs land ~4.5-6
 HIGH_ENTROPY_MINLEN = 20
 _TOKENISH = re.compile(r"^[A-Za-z0-9+/_\-=.]+$")   # no spaces: looks like a token, not prose
+# hex key/digest material (AES keys, SHA/MD5 digests) maxes out at log2(16)=4.0 bits/char, so it
+# can never reach HIGH_ENTROPY_MIN — match long pure-hex explicitly instead of lowering the bar.
+_HEX_KEY = re.compile(r"^[0-9a-fA-F]{32,}$")
 # C++ mangled symbol names (Itanium `_Z...`/`__Z...`, MSVC `?...`) are long, tokenish and
 # high-entropy but are NOT secrets — the dominant false positive on C++ binaries. Exclude them.
 _MANGLED = re.compile(r"^(_+Z[A-Z0-9]|\?[A-Za-z?@$])")
@@ -116,7 +119,6 @@ def match_secret(value: str) -> str | None:
 def is_high_entropy(value: str) -> bool:
     """A tokenish, high-entropy blob with no format match — a low-confidence candidate.
     Excludes C++ mangled symbol names, the dominant false positive on real C++ binaries."""
-    return (len(value) >= HIGH_ENTROPY_MINLEN
-            and bool(_TOKENISH.match(value))
-            and not _MANGLED.match(value)
-            and shannon(value) >= HIGH_ENTROPY_MIN)
+    if len(value) < HIGH_ENTROPY_MINLEN or not _TOKENISH.match(value) or _MANGLED.match(value):
+        return False
+    return bool(_HEX_KEY.match(value)) or shannon(value) >= HIGH_ENTROPY_MIN
