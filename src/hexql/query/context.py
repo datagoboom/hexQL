@@ -41,9 +41,11 @@ def _fold_t2_facts(sk: dict, sl: dict) -> None:
 
 class Context:
     def __init__(self, store: FactStore, sha256: str, provider: str = "pcode_slice",
-                 ignore_annotations: bool = False, base_sha: str | None = None):
+                 ignore_annotations: bool = False, base_sha: str | None = None,
+                 ref_sha: str | None = None):
         self.sha256 = sha256
         self.base_sha = base_sha            # diff context (§6.1): sha256 is the TARGET side
+        self.ref_sha = ref_sha              # name-transfer source (§P6): recover stripped names
         self.provider = provider            # T2 slicer: pcode_slice | taint_vex (§3)
         self.escalate = False               # set by the engine; drives taint-assist ranking
         self._ignore_annotations = ignore_annotations   # facts-only mode (§9e)
@@ -63,6 +65,11 @@ class Context:
 
         funcs = self._rows.get("function", [])
         calls = self._rows.get("call", [])
+        # name recovery (§P6): transfer names from a symboled reference onto FUN_* functions
+        # BEFORE enrichment, so sinks/guards/is_handler (all name-space) reappear on the stripped
+        self.names_recovered = 0
+        if ref_sha:
+            self._apply_recovered_names(store, ref_sha, funcs)
         self._func_by_addr = {r["addr"]: r for r in funcs}
 
         self._callees: dict[int, list[dict]] = defaultdict(list)
@@ -209,6 +216,25 @@ class Context:
             return
         self._rows["delta"] = delta_rows(diff)
         self.diff_coverage = diff.get("coverage", {})
+
+    def _apply_recovered_names(self, store: FactStore, ref_sha: str, funcs: list[dict]) -> None:
+        """Override FUN_* function names with names transferred from a symboled reference
+        (§P6). Only the precise matcher rungs rename (recover.py), so a wrong match can't
+        invent a false sink. Mutates the function rows in place; marks `name_recovered`."""
+        from hexql.vr.recover import recover_names
+        try:
+            recovered = recover_names(store, self.sha256, ref_sha)
+        except Exception:
+            return
+        n = 0
+        for f in funcs:
+            rec = recovered.get(f["addr"])
+            nm = f.get("name") or ""
+            if rec and (not nm or nm.startswith("FUN_") or nm.startswith("thunk_FUN")):
+                f["name"] = rec["name"]
+                f["name_recovered"] = rec["method"]
+                n += 1
+        self.names_recovered = n
 
     def _mark_handlers(self, funcs: list[dict]) -> None:
         """Mark request-handler / callback entry points (§12 C1). Exported functions ∪

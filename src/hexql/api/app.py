@@ -27,6 +27,12 @@ class QueryRequest(BaseModel):
     q: str
     escalate: bool = False   # T2 provider: pcode_slice (default) -> taint_vex (angr)
     base: str | None = None  # diff context (§6.1): enables the `delta` root vs this base
+    ref: str | None = None   # name-transfer source (§P6): recover stripped names from this ref
+
+
+class RecoverRequest(BaseModel):
+    target: str      # sha256 of the stripped binary
+    reference: str   # sha256 of a symboled reference (sibling build / un-stripped release)
 
 
 class DiffRequest(BaseModel):
@@ -153,10 +159,22 @@ def create_app(cfg: config.Config | None = None) -> FastAPI:
     @app.post("/query")
     def query(req: QueryRequest):
         try:
-            return run_query(store, req.binary, req.q, escalate=req.escalate, base=req.base)
+            return run_query(store, req.binary, req.q, escalate=req.escalate,
+                             base=req.base, ref=req.ref)
         except QueryError as e:
             detail = {"error": str(e), "explain": e.payload} if e.payload else str(e)
             raise HTTPException(400, detail=detail) from e
+
+    @app.post("/recover")
+    def recover(req: RecoverRequest):
+        _require_binary(req.target)
+        _require_binary(req.reference)
+        from hexql.vr.recover import recover_names
+        names = recover_names(store, req.target, req.reference)
+        return {"target": req.target, "reference": req.reference,
+                "names_recovered": len(names),
+                "sample": [{"addr": a, "name": v["name"], "method": v["method"]}
+                           for a, v in list(names.items())[:20]]}
 
     @app.post("/diff")
     def diff(req: DiffRequest):

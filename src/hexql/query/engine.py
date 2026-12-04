@@ -24,9 +24,9 @@ class QueryError(ValueError):
 
 
 def _ctx(store: FactStore, sha256: str, escalate: bool, ignore_annotations: bool = False,
-         base: str | None = None) -> Context:
+         base: str | None = None, ref: str | None = None) -> Context:
     ctx = Context(store, sha256, provider="taint_vex" if escalate else "pcode_slice",
-                  ignore_annotations=ignore_annotations, base_sha=base)
+                  ignore_annotations=ignore_annotations, base_sha=base, ref_sha=ref)
     ctx.escalate = escalate
     return ctx
 
@@ -38,17 +38,19 @@ def _ignores_annotations(tree) -> bool:
 
 
 def run_query(store: FactStore, sha256: str, q: str, escalate: bool = False,
-              base: str | None = None) -> dict[str, Any]:
+              base: str | None = None, ref: str | None = None) -> dict[str, Any]:
     if not store.exists(sha256):
         raise QueryError(f"no analyzed binary {sha256}")
     if base is not None and not store.exists(base):
         raise QueryError(f"no analyzed base binary {base}")
+    if ref is not None and not store.exists(ref):
+        raise QueryError(f"no analyzed reference binary {ref}")
     try:
         tree = parse(q)
     except ParseError as e:
         raise QueryError(f"parse error: {e}") from e
     try:
-        return evaluate(tree, _ctx(store, sha256, escalate, _ignores_annotations(tree), base))
+        return evaluate(tree, _ctx(store, sha256, escalate, _ignores_annotations(tree), base, ref))
     except FanoutError as e:
         raise QueryError(str(e), payload=e.payload) from e
     except EvalError as e:

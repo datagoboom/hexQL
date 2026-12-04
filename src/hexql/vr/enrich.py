@@ -291,7 +291,11 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
 def _coverage(binary: dict, funcs: list[dict]) -> dict:
     static = bool(binary.get("static"))
     entropy = float(binary.get("entropy") or 0.0)
-    signatures = "none"        # FID application is a Ghidra-side step (coded, not in mock)
+    # name recovery (§P6): functions renamed from a symboled reference count as "signatures"
+    # applied — so a stripped/static binary stops reading `low` once its names (and thus sinks)
+    # are recovered. FID library-DB recognition is a later rung.
+    recovered = sum(1 for f in funcs if f.get("name_recovered"))
+    signatures = f"transferred ({recovered})" if recovered else "none"
     indirect_total = sum(int(f.get("indirect_calls") or 0) for f in funcs)
     indirect_resolved = 0
     packed = entropy > 7.2
@@ -343,6 +347,7 @@ def _coverage(binary: dict, funcs: list[dict]) -> dict:
     return {
         "overall": overall, "linkage": "static" if static else "dynamic",
         "symbols": symbols, "named_ratio": named_ratio, "signatures": signatures,
+        "names_recovered": recovered,
         "indirect_total": indirect_total, "indirect_resolved": indirect_resolved,
         "packed": packed, "dict_version": DICT_VERSION, "reasons": reasons,
     }
