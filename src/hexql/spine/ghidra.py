@@ -92,6 +92,28 @@ class GhidraSpineAdapter(SpineAdapter):
     # -- functions / call graph --------------------------------------------------
 
     @staticmethod
+    def _indirect_call_sites(program, func) -> list[int]:
+        """Addresses of *computed* (indirect) call instructions in `func`.
+
+        These are calls through a register/pointer/vtable that Ghidra could not bind to a
+        concrete target (``call rax``, ``call [mem]``, C++ virtual dispatch). They are
+        invisible to ``getCalledFunctions()`` — which returns only *resolved* callees — so
+        unless they are counted directly, the call graph (and every reachability / sink-
+        reachability / chain fact built on it, §6.4) silently under-approximates, which is
+        the dangerous direction (a false "not reachable"). Counting them is what lets
+        ``binary.sink_coverage`` report indirect calls honestly instead of implying zero.
+        """
+        listing = program.getListing()
+        sites: list[int] = []
+        insns = listing.getInstructions(func.getBody(), True)
+        while insns.hasNext():
+            insn = insns.next()
+            ft = insn.getFlowType()
+            if ft is not None and ft.isCall() and ft.isComputed():
+                sites.append(_u64(insn.getAddress().getOffset()))
+        return sites
+
+    @staticmethod
     def _functions(program) -> list[Function]:
         from ghidra.program.model.block import BasicBlockModel  # type: ignore
         from ghidra.util.task import TaskMonitor  # type: ignore
@@ -111,6 +133,7 @@ class GhidraSpineAdapter(SpineAdapter):
                 while dests.hasNext():
                     dests.next(); edges += 1
             called = set(f.getCalledFunctions(monitor))
+            indirect_calls = len(GhidraSpineAdapter._indirect_call_sites(program, f))
             out.append(Function(
                 addr=entry, name=f.getName(),
                 size=int(f.getBody().getNumAddresses()),
@@ -119,10 +142,11 @@ class GhidraSpineAdapter(SpineAdapter):
                 nblocks=nblocks, edges=edges,
                 complexity=max(1, edges - nblocks + 2),  # cyclomatic
                 stackframe=int(f.getStackFrame().getFrameSize()),
+                indirect_calls=indirect_calls,
                 variadic=bool(f.hasVarArgs()),
                 recursive=f in called,
                 is_entry=bool(f.getName() in ("main", "_start", "entry")),
-                # maxbuf / indirect_calls / has_loop / canary: later refinement
+                # maxbuf / has_loop / canary: later refinement
             ))
         return out
 
@@ -137,7 +161,12 @@ class GhidraSpineAdapter(SpineAdapter):
             caller = _u64(f.getEntryPoint().getOffset())
             for callee in f.getCalledFunctions(monitor):
                 out.append(Call(caller=caller, callee=_u64(callee.getEntryPoint().getOffset()),
-                                site=caller))
+                                site=caller, indirect=False))
+            # indirect call sites: real edges Ghidra could not bind to a target. Recorded
+            # with callee=0 (unresolved) so `call.indirect` and the coverage counts see them;
+            # VSA/points-to resolution of the target is a later T2 rung (§6.3).
+            for site in GhidraSpineAdapter._indirect_call_sites(program, f):
+                out.append(Call(caller=caller, callee=0, site=site, indirect=True))
         return out
 
     # -- T0 entities -------------------------------------------------------------

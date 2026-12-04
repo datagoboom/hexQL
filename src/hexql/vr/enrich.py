@@ -254,6 +254,13 @@ def _coverage(binary: dict, funcs: list[dict]) -> dict:
         overall = "full"
     if indirect_total > indirect_resolved:
         reasons.append(f"{indirect_total - indirect_resolved} indirect calls unresolved")
+        # Honesty (§6.4): an unresolved indirect call is a *missing call-graph edge*, so
+        # reachability under-approximates — the dangerous direction (a false "not reachable").
+        # A binary with unresolved indirect calls therefore cannot claim full coverage; cap it
+        # at partial until indirect-call resolution (VSA) lands. This is why most real binaries
+        # read `partial` until that rung exists — the honest state, not a regression.
+        if overall == "full":
+            overall = "partial"
 
     return {
         "overall": overall, "linkage": "static" if static else "dynamic",

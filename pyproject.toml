@@ -5,7 +5,10 @@ description = "A query language for binaries — progressive-disclosure VR tooli
 requires-python = ">=3.11"
 dependencies = [
     "duckdb>=1.0",
-    "fastapi>=0.110",
+    # Ceiling: 0.120+ ships a telemetry module that breaks against the resolved OpenTelemetry
+    # logging lib (get_logger() signature mismatch) and 500s every request. Pin below it until
+    # we add a proper lockfile. See docs/PLAN_structural_primitives.md (Phase 1 permanence).
+    "fastapi>=0.110,<0.120",
     "uvicorn[standard]>=0.29",
     "lark>=1.1",
     "pydantic>=2.0",

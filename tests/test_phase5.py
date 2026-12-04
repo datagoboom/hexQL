@@ -71,7 +71,7 @@ def test_evaluate_case_and_corpus(store_sha):
 
     res = evaluate_case(store, sha, {system_site}, ks=(1, 4))
     assert res.n_sinks == 4
-    assert res.coverage == "full"
+    assert res.coverage == "partial"   # 1 unresolved indirect call in the mock caps full->partial (§6.4)
     assert res.recall[4] == 1.0           # the real sink is within the full ranking
 
     corpus = run_corpus(store, [{"sha256": sha, "truth": [system_site]}], ks=(1, 4))

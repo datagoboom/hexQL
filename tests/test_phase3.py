@@ -83,9 +83,12 @@ def test_function_sink_traversal(store_sha):
 
 def test_coverage_in_result_and_queryable(store_sha):
     r = q(store_sha, "sink")
-    assert r["coverage"]["overall"] == "full"       # dynamic + symbols, low entropy
+    # dynamic + symbols + low entropy, but the mock has 1 unresolved indirect call, so the
+    # honest grade is `partial`, not `full` (§6.4 — unresolved indirect = missing edge).
+    assert r["coverage"]["overall"] == "partial"
+    assert r["coverage"]["indirect_total"] > r["coverage"]["indirect_resolved"]
     assert r["coverage"]["linkage"] in ("static", "dynamic")
-    assert q(store_sha, "binary.sink_coverage.overall:full")["count"] == 1
+    assert q(store_sha, "binary.sink_coverage.overall:partial")["count"] == 1
 
 
 def test_coverage_degrades():
@@ -96,5 +99,11 @@ def test_coverage_degrades():
     # high entropy -> low (packed)
     cov = _coverage({"static": False, "stripped": False, "entropy": 7.9}, [])
     assert cov["overall"] == "low" and cov["packed"]
-    # dynamic + symbols + low entropy -> full
+    # dynamic + symbols + low entropy, no indirect calls -> full
     assert _coverage({"static": False, "stripped": False, "entropy": 6.0}, [])["overall"] == "full"
+    # unresolved indirect calls cap full -> partial (missing call-graph edges under-approximate
+    # reachability, §6.4); with none present it stays full
+    assert _coverage({"static": False, "stripped": False, "entropy": 6.0},
+                     [{"indirect_calls": 3}])["overall"] == "partial"
+    assert _coverage({"static": False, "stripped": False, "entropy": 6.0},
+                     [{"indirect_calls": 0}])["overall"] == "full"
