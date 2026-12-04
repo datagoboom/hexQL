@@ -188,7 +188,8 @@ the taint-assist that folds `tainted`/`guarded` into `score`.
 
 The inference layer — your judgments, address-keyed, durable, queryable. Fields: `addr length
 kind text tags author confidence created id`; relation `function`. `kind` ∈ `finding cleared
-hypothesis label question ref`. Write via `POST /annotate`; query like any entity:
+hypothesis label question ref`; `confidence` ∈ `high | med | low` (note: `med`, **not**
+`medium` — other values 400). Write via `POST /annotate`; query like any entity:
 
 ```
 annotation                                 all notes
