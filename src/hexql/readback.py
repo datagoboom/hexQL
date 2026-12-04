@@ -139,21 +139,26 @@ def _ghidra_render(store, sha256, addr, level, length=64) -> dict:
     a = space.getAddress(addr)
     if level == "asm":
         listing = program.getListing()
-        lines, cur = [], a
+        ins = _instr_near(program, listing, a)    # snap to a real instruction boundary
+        lines = []
         for _ in range(32):
-            ins = listing.getInstructionAt(cur)
             if ins is None:
                 break
             t = ins.toString()
             m = t.split(" ", 1)[0]
-            lines.append({"addr": int(cur.getOffset()), "mnemonic": m,
+            lines.append({"addr": int(ins.getAddress().getOffset()), "mnemonic": m,
                           "operands": t[len(m):].strip()})
-            cur = cur.add(ins.getLength())
-        return {"lines": lines}
+            ins = ins.getNext()
+        out: dict = {"lines": lines}
+        if lines and lines[0]["addr"] != addr:     # requested addr wasn't an instruction start
+            out["snapped_from"] = addr
+        return out
     if level == "pcode":
-        ins = program.getListing().getInstructionAt(a)
-        ops = [str(p) for p in ins.getPcode()] if ins else []
-        return {"pcode": ops}
+        ins = _instr_near(program, program.getListing(), a)
+        out = {"pcode": [str(p) for p in ins.getPcode()] if ins else []}
+        if ins is not None and int(ins.getAddress().getOffset()) != addr:
+            out["snapped_from"] = addr
+        return out
     if level == "decomp":
         from ghidra.util.task import TaskMonitor  # type: ignore
         di = warm.decompiler(w)
@@ -163,6 +168,19 @@ def _ghidra_render(store, sha256, addr, level, length=64) -> dict:
         res = di.decompileFunction(fn, 30, TaskMonitor.DUMMY)
         return {"decomp": res.getDecompiledFunction().getC() if res.decompileCompleted() else None}
     return {}
+
+
+def _instr_near(program, listing, a):
+    """The instruction at `a`, or the one CONTAINING it (so a mid-instruction / approximated
+    address still resolves), or — if `a` isn't disassembled code — the containing function's
+    first instruction. None only when `a` is outside any known function and any instruction."""
+    ins = listing.getInstructionContaining(a)
+    if ins is not None:
+        return ins
+    fn = program.getFunctionManager().getFunctionContaining(a)
+    if fn is not None:
+        return listing.getInstructionAt(fn.getEntryPoint())
+    return None
 
 
 def _bytes_at(program, addr: int, length: int) -> dict:
