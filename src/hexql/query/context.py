@@ -13,7 +13,7 @@ from hexql.store import AnnotationStore, FactStore
 from hexql.vr import enrich
 
 # roots that are computed (vr.enrich) or loaded from a side store, not from a fact table
-_COMPUTED = {"sink", "source", "coverage"}
+_COMPUTED = {"sink", "source", "guard", "coverage"}
 _SIDE = {"annotation"}
 
 # T2 slice fields that fold onto a sink row (dest-buffer, length-bound, int-overflow primitives)
@@ -78,6 +78,7 @@ class Context:
         enriched = enrich(self._rows, binfo[0])
         self._rows["sink"] = enriched["sink"]
         self._rows["source"] = enriched["source"]
+        self._rows["guard"] = enriched.get("guard", [])
         self._rows["coverage"] = enriched["coverage"]
         self.coverage = enriched["coverage"][0] if enriched["coverage"] else {}
 
@@ -89,6 +90,10 @@ class Context:
         for sr in self._rows["source"]:
             if sr["function"] is not None:
                 self._sources_by_func[sr["function"]].append(sr)
+        self._guards_by_func: dict[int, list[dict]] = defaultdict(list)
+        for g in self._rows["guard"]:
+            if g["function"] is not None:
+                self._guards_by_func[g["function"]].append(g)
 
         self._rank_sinks()
         self._apply_cached_taint()
@@ -304,9 +309,11 @@ class Context:
                 return self._sinks_by_func.get(row["addr"], [])
             if relation == "sources":
                 return self._sources_by_func.get(row["addr"], [])
+            if relation == "guards":
+                return self._guards_by_func.get(row["addr"], [])
             if relation == "annotations":
                 return self._annos_by_func.get(row["addr"], [])
-        if root in ("sink", "source") and relation == "function":
+        if root in ("sink", "source", "guard") and relation == "function":
             f = self._func_by_addr.get(row.get("function"))
             return [f] if f else []
         if root == "sink" and relation == "annotations":

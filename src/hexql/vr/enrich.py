@@ -14,7 +14,15 @@ from collections import defaultdict
 from typing import Any
 
 from hexql.vr import secrets
-from hexql.vr.dictionary import ArgOfInterest, DICT_VERSION, SINKS, SOURCES, is_dangerous
+from hexql.vr.dictionary import (
+    ArgOfInterest,
+    DICT_VERSION,
+    GUARDS,
+    SINKS,
+    SOURCES,
+    is_authz_name,
+    is_dangerous,
+)
 
 # structural barrier/sanitizer APIs (§6.5): a length-bounded call on the path is a
 # candidate barrier. Detection under-approximates (can miss a custom check).
@@ -191,8 +199,20 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
     # effective dangerous functions = dictionary primitives ∪ identified library wrappers
     danger, wrappers = _build_danger(edges_name, fanin_name, blocks_name, nargs_name)
 
+    # effective guard functions (§6 Tier C): library check APIs ∪ name-heuristic authz funcs.
+    # name -> (kind, method, confidence, bias). Over-recognizing a guard hides a bug, so the
+    # name heuristic is conservative and tagged over_approx (§12).
+    guard_funcs: dict[str, tuple[str, str, str, str]] = {}
+    for api, kind in GUARDS.items():
+        guard_funcs[api] = (kind, "import_xref", "high", "exact")
+    for f in funcs:
+        nm = f.get("name")
+        if nm and nm not in guard_funcs and is_authz_name(nm):
+            guard_funcs[nm] = ("authz", "name_heuristic", "med", "over_approx")
+
     sinks: list[dict] = []
     sources: list[dict] = []
+    guards: list[dict] = []
     for x in xrefs:
         if x["type"] != "call":
             continue
@@ -232,6 +252,15 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
                 "site": site, "function": fn_addr, "reachable": reachable,
             })
 
+        g = guard_funcs.get(name)
+        if g is not None and name != (fn.get("name") if fn else None):  # skip self-call
+            kind, gmethod, gconf, gbias = g
+            guards.append({
+                "id": len(guards), "kind": kind, "api": name, "site": site,
+                "function": fn_addr, "method": gmethod, "confidence": gconf,
+                "bias": gbias, "reachable": reachable,
+            })
+
     # exported-API input boundary (§6.3): a library takes its untrusted input through its
     # public API, not through a libc read — callback-driven parsers (libpng's read_fn) call
     # NO source primitive at all, so dictionary sources alone leave source-reachability inert.
@@ -255,7 +284,8 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
     coverage["secret_dict_version"] = secrets.SECRET_DICT_VERSION
     coverage["secrets_found"] = secret_stats["secrets"]
     coverage["high_entropy_strings"] = secret_stats["high_entropy"]
-    return {"sink": sinks, "source": sources, "coverage": [coverage]}
+    coverage["guards_identified"] = len(guards)
+    return {"sink": sinks, "source": sources, "guard": guards, "coverage": [coverage]}
 
 
 def _coverage(binary: dict, funcs: list[dict]) -> dict:

@@ -58,6 +58,7 @@ ENTITIES: dict[str, Entity] = {
         "callees": Relation("function", True), "callers": Relation("function", True),
         "blocks": Relation("block", True), "vars": Relation("var", True),
         "sinks": Relation("sink", True), "sources": Relation("source", True),
+        "guards": Relation("guard", True),
         "annotations": Relation("annotation", True),
     }),
     "call": Entity("call", "callee", "calls", {
@@ -125,6 +126,15 @@ ENTITIES: dict[str, Entity] = {
     }),
     "source": Entity("source", "category", "source", {
         "category": Scalar("enum"), "api": Scalar("str"), "site": Scalar("int"),
+        "reachable": Scalar("bool"),
+    }, {
+        "function": Relation("function", collection=False),
+    }),
+    # the check half of the model (§6 Tier C): recognized auth/lock/path/ct-compare checks.
+    # Composition against sinks (unguarded entry->sink paths) arrives with `avoiding` (Phase 4).
+    "guard": Entity("guard", "kind", "guard", {
+        "kind": Scalar("enum"), "api": Scalar("str"), "site": Scalar("int"),
+        "method": Scalar("enum"), "confidence": Scalar("enum"), "bias": Scalar("enum"),
         "reachable": Scalar("bool"),
     }, {
         "function": Relation("function", collection=False),

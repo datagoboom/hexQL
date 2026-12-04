@@ -11,6 +11,7 @@ more (arg, meaning, category) triples — some APIs are dangerous in two ways at
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 DICT_VERSION = "2026-12-02"
@@ -75,6 +76,50 @@ SOURCES: dict[str, str] = {
     "recv": "NETWORK", "recvfrom": "NETWORK", "read": "FILE", "fread": "FILE",
     "fgets": "FILE", "getenv": "ENV", "scanf": "STDIN", "gets": "STDIN",
 }
+
+# ---- the guard dictionary (§6, Tier C) --------------------------------------
+# The *check* half of the model: sinks are dangerous operations, guards are the checks that
+# gate them. Composition (an entry->sink path that AVOIDS a matching guard is the lead, §12)
+# is Phase 4; here we enumerate guard call sites, symmetric with sinks. api -> guard kind.
+GUARDS: dict[str, str] = {
+    # mutual exclusion / critical sections (race analysis, C2b)
+    "pthread_mutex_lock": "lock", "pthread_mutex_trylock": "lock",
+    "pthread_rwlock_wrlock": "lock", "pthread_rwlock_rdlock": "lock",
+    "pthread_spin_lock": "lock", "sem_wait": "lock", "flock": "lock",
+    "EnterCriticalSection": "lock",
+    # filesystem precondition checks (the CHECK half of TOCTOU, C2a)
+    "access": "path_check", "faccessat": "path_check", "eaccess": "path_check",
+    "euidaccess": "path_check", "stat": "path_check", "lstat": "path_check",
+    "fstatat": "path_check", "newfstatat": "path_check",
+    # constant-time comparisons (the SAFE side of the side-channel story, C3)
+    "CRYPTO_memcmp": "ct_compare", "timingsafe_bcmp": "ct_compare",
+    "timingsafe_memcmp": "ct_compare", "sodium_memcmp": "ct_compare",
+    # privilege management
+    "setuid": "privilege", "setgid": "privilege", "seteuid": "privilege",
+    "setegid": "privilege", "setresuid": "privilege", "setresgid": "privilege",
+    "setreuid": "privilege", "setgroups": "privilege", "cap_set_proc": "privilege",
+}
+
+# authz/authn recognized by function NAME — app-specific, below the library dictionary's reach
+# (like stripped-binary signature recovery for sinks, §6.3). Conservative on purpose:
+# OVER-recognizing a guard hides a bug (the dangerous direction for a VR tool), so these stay
+# specific and the resulting guard carries bias=over_approx (the name match may misidentify).
+_AUTHZ_NAME = re.compile(
+    r"(authenticat|authoriz|check_?auth|require_?(auth|login|perm)|"
+    r"access_?control|permission_?check|check_?permission|"
+    r"verify_?(token|auth|cred|password|session)|"
+    r"is_?(admin|authorized|authenticated|logged_?in)|priv(ilege)?_?check)",
+    re.IGNORECASE)
+
+
+def guard_kind(api: str) -> str | None:
+    """Guard kind for a known check API, or None."""
+    return GUARDS.get(api)
+
+
+def is_authz_name(name: str | None) -> bool:
+    """A function name that reads as an authn/authz check (heuristic, over_approx)."""
+    return bool(name) and bool(_AUTHZ_NAME.search(name))
 
 
 def sink_args(api: str) -> list[ArgOfInterest] | None:
