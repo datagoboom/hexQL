@@ -72,6 +72,16 @@ curl -s -XPOST $B/query -H 'content-type: application/json' \
 
 # annotations: GET /annotations/<SHA> ; PATCH|DELETE /annotations/<SHA>/<id>
 # /explain takes the same body as /query and shows the plan (T1 pushdown, T2 fan-out).
+
+# 6. patch diffing (n-day): diff two analyzed versions, then query the `delta` root in
+#    diff context (name a `base` on /query; `binary` is the newer/target side).
+curl -s -XPOST $B/diff -H 'content-type: application/json' \
+     -d '{"base":"<SHA_v1>","target":"<SHA_v2>"}'        # -> {diff_coverage:{...}}
+curl -s -XPOST $B/query -H 'content-type: application/json' \
+     -d '{"binary":"<SHA_v2>","base":"<SHA_v1>","q":"delta.change_kind:modified delta.function.sinks.category:MEM_COPY order_by delta.churn desc"}'
+
+# lineage (full history): POST /lineage {name, releases:[{binary,release}]} (ordered oldest->
+# newest) -> per-function introduced_in/last_seen_in/changed_in (bug bisection). GET /lineage/<name>.
 ```
 
 Every `/query` result also carries a `coverage` object — read it. `overall` is
@@ -95,8 +105,15 @@ function.name:png_* complexity > 20     # glob + numeric compare
 import.dangerous order_by import.callsites desc limit 5
 not sink.function.annotations           # the frontier: sinks in un-reviewed functions
 chain (source) -> (sink) maxhops 6      # a call path from an input source to a sink
+string.class:secret                     # hardcoded API keys / tokens / creds
+guard.kind:authz                        # recognized auth checks (the "check" half)
+chain (function.is_handler) -> (sink.category:CMD_EXEC) avoiding (guard.kind:authz)  # unguarded handler→exec
 annotation.text ~ "overflow"            # recall a past finding by content
 ```
+
+Beyond single-binary facts, hexQL also does **access-control absence** (`avoiding`), **secret
+detection** (`string.class:secret`), and **cross-version patch diffing** (the `delta` root +
+lineage — the n-day workflow). See `references/dsl.md` for all of these.
 
 ## How to actually hunt
 

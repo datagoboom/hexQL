@@ -10,10 +10,12 @@ scalars), and `refs` (at least `addr`, for `read`/`annotate`). Every result also
 - [Operators](#operators)
 - [Entities and fields](#entities-and-fields)
 - [Relations (traversal)](#relations-traversal)
-- [Sinks, sources, coverage](#sinks-sources-coverage)
+- [Sinks, guards, sources, coverage](#sinks-guards-sources-coverage)
+- [Secrets & sensitive data](#secrets--sensitive-data)
 - [T2 argument provenance: `sink.arg[N]`](#t2-argument-provenance-sinkargn)
 - [Annotations](#annotations)
-- [Chain queries](#chain-queries)
+- [Chain queries & `avoiding` (access-control)](#chain-queries--avoiding-access-control)
+- [Patch diffing: `delta` & lineage](#patch-diffing-delta--lineage)
 - [Clauses](#clauses)
 - [Gotchas](#gotchas)
 
@@ -65,16 +67,21 @@ Aliases: `func`/`funcs`/`functions`→`function`, `calls`→`call`, `imports`→
 signed entropy has_overlay baddr`. Relation: `sink_coverage`.
 
 **function** — `name addr size nargs nlocals nblocks edges complexity stackframe maxbuf
-indirect_calls variadic recursive has_loop canary is_entry reachable entry_distance`.
+indirect_calls variadic recursive has_loop canary is_entry reachable entry_distance is_handler`.
 `reachable`/`entry_distance` are computed from the call graph (reachable from entry ∪ exports
-∪ roots). Relations: `callees callers blocks vars sinks sources annotations`.
+∪ roots). `is_handler` = exported ∪ name-matched handler/callback (the attack-surface entry
+set for `avoiding`, over_approx). Relations: `callees callers blocks vars sinks sources guards
+annotations`.
 
-**call** — `caller callee site indirect` (addresses).
+**call** — `caller callee site indirect` (`indirect`=true for computed calls — `call rax`,
+vtable dispatch; their `callee` is unresolved/0, so they are missing call-graph edges).
 **section** — `name perms size vsize entropy is_code is_rwx`.
 **import** — `name addr lib ordinal dangerous callsites` (`dangerous`/`callsites` computed).
 **export** — `name addr`.
 **symbol** — `name addr type binding demangled`.
-**string** — `value len encoding section class` (`class` ∈ path/fmt/url/ascii/…).
+**string** — `value len encoding section class entropy secret_kind`. `class` ∈ `path/fmt/url/
+cmd/ascii` + `secret` (format-matched key/token) + `high_entropy` (unknown blob); `entropy` =
+Shannon bits/char; `secret_kind` = matched rule id. See [Secrets](#secrets--sensitive-data).
 **var** — `name kind type size is_array is_buffer is_ptr` (function-local vars).
 **block** — `addr size ninsn in_loop is_loop_header`.
 **xref** — `src dst type` (`type` ∈ call/data/jmp/…).
@@ -95,7 +102,7 @@ not sink.function.annotations         sinks whose function has NO annotation (th
 A path ending in a collection matches **existentially** (true if non-empty). `.count` turns a
 collection into an int: `function.sinks.count > 3`.
 
-## Sinks, sources, coverage
+## Sinks, guards, sources, coverage
 
 A **sink** is a dangerous-API callsite (dictionary ⋈ xref), extended with library-wrapper
 recognition (`png_malloc`, `xmalloc`, not just libc `malloc`). Fields:
@@ -110,16 +117,53 @@ recognition (`png_malloc`, `xmalloc`, not just libc `malloc`). Fields:
 - `tainted` ∈ `tainted|untainted|undetermined` (resolved by T2 / escalate; sticky once computed)
 - `barriers` / `has_barrier` (a bounds check seen in the function), `score` (0–100 triage prior)
 - `reviewed` / `cleared` (derived: has an annotation on the callsite or in the function;
-  `cleared` if a `cleared`-kind annotation). Relations: `function`, `annotations`.
+  `cleared` if a `cleared`-kind annotation). Relations: `function`, `arg[N]`, `annotations`.
+- **T2 primitives** (folded on escalate / `arg[N]` resolution): `dest_kind` `dest_size`
+  `stack_oob_risk` (fixed-stack-buffer overflow), `len_bound` `size_arith` `int_overflow_risk`
+  (integer-overflow-in-size), `freed_origin` `use_after_free` `double_free` (lifetime, MEM_FREE).
+
+A **guard** is the *check* half of the model — a recognized auth/lock/path/ct-compare callsite
+(dictionary ⋈ xref), symmetric with `sink`. Use it to find *missing* checks via `avoiding`
+(below). Fields: `kind` ∈ `authn authz lock path_check ct_compare privilege`, `api site method
+confidence bias reachable`; relation `function`. Dictionary guards (lock/path_check/ct_compare/
+privilege) are `import_xref`/high/exact; `authz` is a conservative function-name heuristic
+(`name_heuristic`/med/over_approx — a match may misidentify). `function.guards` lists a
+function's checks.
+
+```
+guard.kind:authz                            recognized auth checks
+guard.kind:lock not guard.reachable          dead lock acquisitions
+function.guards.kind:path_check              functions that stat/access a path (TOCTOU candidates)
+```
 
 A **source** is an untrusted input: `category` ∈ `NETWORK FILE ENV STDIN` (libc input calls)
 plus `API_ENTRY` (every exported function — a library's attacker boundary). Fields
 `category api site reachable`; relation `function`.
 
 **coverage** (on every result, also `binary.sink_coverage`): `overall` ∈ `full|partial|low`,
-`linkage`, `symbols`, `signatures`, `packed`, `indirect_total/resolved`, and the analysis-
+`linkage`, `symbols`, `signatures`, `packed`, `indirect_total/resolved`, `guards_identified`,
+`secret_rules` (loaded/total) / `secrets_found` / `high_entropy_strings`, and the analysis-
 coverage metric `reviewed` (fraction) / `reviewed_sinks` / `sink_total`. **`low` means the
-inventory is unreliable (stripped/static/packed) — not that the binary is clean.**
+inventory is unreliable (stripped/static/packed) — not that the binary is clean.** `overall`
+is capped at `partial` whenever `indirect_total > indirect_resolved` — unresolved indirect
+calls are *missing call-graph edges*, so `reachable` under-approximates (a false "not reachable").
+Most real binaries read `partial` until indirect-call resolution lands; `reasons` lists why.
+
+## Secrets & sensitive data
+
+Hardcoded API keys, tokens, and credentials are string signatures (a vendored gitleaks ruleset
++ entropy), not a dataflow problem. `string.class` upgrades to `secret` (format-matched — the
+rule id is in `secret_kind`) or `high_entropy` (a tokenish blob with no format match, lower
+confidence). All `over_approx` leads — verify. The value is *composition* with reachability /
+call paths, which a plain string scanner can't do.
+
+```
+string.class:secret                          format-matched secrets (AWS/GitHub/PEM/…)
+string.class:secret string.secret_kind:aws*  by kind
+string.class:high_entropy string.entropy>5   high-entropy candidates
+```
+`coverage.secret_rules` reports how many rules loaded (so "no secrets" ≠ "rules failed").
+Note: UTF-16/wide strings are under-captured today (a known gap on PE/Windows targets).
 
 ## T2 argument provenance: `sink.arg[N]`
 
@@ -151,20 +195,67 @@ annotation.function.name:png_read_start_row
 sink ignore annotations                    facts-only: suppress the whole inference layer
 ```
 
-## Chain queries
+## Chain queries & `avoiding` (access-control)
 
 Find a call path between two endpoint sets. Syntax (no `from`/`to` keywords):
 
 ```
-chain (<src-selector>) -> (<dst-selector>) [maxhops N] [limit K] [order_by ...]
+chain (<src-selector>) -> (<dst-selector>) [avoiding (<selector>)] [maxhops N] [limit K] [order_by ...]
 ```
 Each selector is a parenthesized predicate resolving to functions (endpoints must be
-`function`, `sink`, or `source`). Returns the path(s).
+`function`, `sink`, `source`, or `guard`). Returns existence + a shortest witness (k via
+`limit`).
 
 ```
 chain (source) -> (sink) maxhops 6
 chain (source.category:NETWORK) -> (sink.category:MEM_COPY) maxhops 8 limit 3
 ```
+
+**`avoiding (<selector>)`** treats the functions a selector pins as **walls** — no returned
+path may cross one. This is **absence detection** (what taint can't do): a handler that reaches
+a dangerous sink on a path crossing *no* authz check is a potential missing-access-control bug.
+The residual error is inline/custom checks hexQL can't model, so the finding is `over_approx` —
+a ranked lead. The result carries `avoided` (how many functions were walled off).
+
+```
+chain (function.is_handler) -> (sink.category:CMD_EXEC) avoiding (guard.kind:authz)
+chain (source.category:NETWORK) -> (sink.category:MEM_FREE) avoiding (guard.kind:lock)
+```
+
+## Patch diffing: `delta` & lineage
+
+Cross-version diffing is the n-day workflow. First compute a pairwise diff, then query the
+`delta` root **in diff context** — a `/query` that names a `base` (the older sha; the query's
+`binary` is the newer/target):
+
+```bash
+# compute + cache the correspondence (older -> newer)
+curl -s -XPOST $B/diff -H 'content-type: application/json' \
+     -d '{"base":"<SHA_v1>","target":"<SHA_v2>"}'      # -> {diff_coverage:{...}}
+
+# query it: delta.function resolves on the TARGET side, so the whole fact model composes
+curl -s -XPOST $B/query -H 'content-type: application/json' \
+     -d '{"binary":"<SHA_v2>","base":"<SHA_v1>","q":"delta.change_kind:modified delta.function.sinks.category:MEM_COPY order_by delta.churn desc"}'
+```
+
+A **delta** is one correspondence row. Fields: `change_kind` ∈ `identical|modified|added|
+removed`, `similarity` (0–100), `churn`, `match_method` ∈ `byte_exact|cfg_hash|callgraph|fuzzy|
+none`, `confidence`, `bias`, `target_addr` `base_addr` `name` `base_name`; relation `function`
+(target side). `delta` is empty with no `base`. Unmatched functions are `added`/`removed` with
+`bias:under_approx` — an apparent `added` may be a matcher miss, not new code.
+
+```
+delta.change_kind:modified                        the churn set between the two versions
+delta.change_kind:added                           new functions — fresh attack surface
+delta.change_kind:modified delta.function.guards.kind:authz   a patch that touched an auth path
+delta.change_kind:modified delta.function.sinks.category:MEM_COPY order_by delta.churn desc  # n-day leads
+```
+
+**Lineage** (full history): `POST /lineage {name, releases:[{binary, release}]}` (ordered
+oldest→newest, declared version labels) threads each function across all releases and returns
+per-function lifespan: `introduced_in`, `last_seen_in`, `present_in`, `changed_in`, `stable` —
+i.e. bug-bisection ("this function first appears / was last seen / changed in release X").
+`GET /lineage/{name}` recomputes a saved one.
 
 ## Clauses
 
