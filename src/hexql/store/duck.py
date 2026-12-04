@@ -169,6 +169,31 @@ class FactStore:
             json.dump({"ver": SCHEMA_VERSION, "entries": entries}, fh)
         os.replace(tmp, p)
 
+    # -- durable patch-diff cache (pair-keyed sidecar; DESIGN §6.1) --------------------------
+
+    def _diff_path(self, base: str, target: str) -> str:
+        return os.path.join(self.store_dir, f"{base}__{target}.diff.json")
+
+    def read_diff(self, base: str, target: str) -> dict | None:
+        p = self._diff_path(base, target)
+        if not os.path.exists(p):
+            return None
+        try:
+            import json
+            with open(p) as fh:
+                d = json.load(fh)
+            return d.get("diff") if d.get("ver") == SCHEMA_VERSION else None
+        except Exception:
+            return None
+
+    def write_diff(self, base: str, target: str, diff: dict) -> None:
+        import json
+        p = self._diff_path(base, target)
+        tmp = p + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump({"ver": SCHEMA_VERSION, "base": base, "target": target, "diff": diff}, fh)
+        os.replace(tmp, p)
+
     def load_rows(self, sha256: str, table: str) -> list[dict]:
         con = self.open(sha256)
         try:

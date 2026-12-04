@@ -140,6 +140,16 @@ ENTITIES: dict[str, Entity] = {
     }, {
         "function": Relation("function", collection=False),
     }),
+    # cross-version patch diff (§6.1): a correspondence row over two intact analyses. Present
+    # only in diff context (a query naming a `base`). `function` resolves on the TARGET side.
+    "delta": Entity("delta", "change_kind", "delta", {
+        "change_kind": Scalar("enum"), "similarity": Scalar("int"), "churn": Scalar("int"),
+        "match_method": Scalar("enum"), "confidence": Scalar("enum"), "bias": Scalar("enum"),
+        "target_addr": Scalar("int"), "base_addr": Scalar("int"),
+        "name": Scalar("str"), "base_name": Scalar("str"),
+    }, {
+        "function": Relation("function", collection=False),
+    }),
     "coverage": Entity("coverage", "overall", "coverage", {
         "overall": Scalar("enum"), "linkage": Scalar("enum"), "symbols": Scalar("enum"),
         "signatures": Scalar("enum"), "indirect_total": Scalar("int"),

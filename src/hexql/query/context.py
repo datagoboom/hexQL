@@ -14,7 +14,7 @@ from hexql.store import AnnotationStore, FactStore
 from hexql.vr import enrich
 
 # roots that are computed (vr.enrich) or loaded from a side store, not from a fact table
-_COMPUTED = {"sink", "source", "guard", "coverage"}
+_COMPUTED = {"sink", "source", "guard", "delta", "coverage"}
 _SIDE = {"annotation"}
 
 # request-handler / callback entry points (§12 C1): the untrusted attack surface a sink is
@@ -41,8 +41,9 @@ def _fold_t2_facts(sk: dict, sl: dict) -> None:
 
 class Context:
     def __init__(self, store: FactStore, sha256: str, provider: str = "pcode_slice",
-                 ignore_annotations: bool = False):
+                 ignore_annotations: bool = False, base_sha: str | None = None):
         self.sha256 = sha256
+        self.base_sha = base_sha            # diff context (§6.1): sha256 is the TARGET side
         self.provider = provider            # T2 slicer: pcode_slice | taint_vex (§3)
         self.escalate = False               # set by the engine; drives taint-assist ranking
         self._ignore_annotations = ignore_annotations   # facts-only mode (§9e)
@@ -109,6 +110,11 @@ class Context:
         self._apply_cached_taint()
         self._load_annotations()
         self._mark_reviewed()
+
+        self._rows["delta"] = []
+        self.diff_coverage: dict = {}
+        if base_sha:
+            self._load_delta(store, base_sha)
 
     # the ranking taint-assist always slices with pcode_slice (cheap), so cached taint is
     # keyed by that provider regardless of the query's escalate provider
@@ -192,6 +198,17 @@ class Context:
         for sk in self._rows["sink"]:
             sk["source_reachable"] = sk["function"] in reach
             sk["score"] = score_sink(sk, self._func_by_addr.get(sk["function"]))
+
+    def _load_delta(self, store: FactStore, base_sha: str) -> None:
+        """Diff context (§6.1): compute-or-read the correspondence against `base_sha` and expose
+        it as `delta` rows. `function` on each row resolves on this (target) side."""
+        from hexql.vr.diff import delta_rows, get_diff
+        try:
+            diff = get_diff(store, base_sha, self.sha256)
+        except Exception:
+            return
+        self._rows["delta"] = delta_rows(diff)
+        self.diff_coverage = diff.get("coverage", {})
 
     def _mark_handlers(self, funcs: list[dict]) -> None:
         """Mark request-handler / callback entry points (§12 C1). Exported functions ∪
@@ -331,7 +348,7 @@ class Context:
                 return self._guards_by_func.get(row["addr"], [])
             if relation == "annotations":
                 return self._annos_by_func.get(row["addr"], [])
-        if root in ("sink", "source", "guard") and relation == "function":
+        if root in ("sink", "source", "guard", "delta") and relation == "function":
             f = self._func_by_addr.get(row.get("function"))
             return [f] if f else []
         if root == "sink" and relation == "annotations":

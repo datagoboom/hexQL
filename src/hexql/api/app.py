@@ -23,9 +23,15 @@ class AnalyzeRequest(BaseModel):
 
 
 class QueryRequest(BaseModel):
-    binary: str    # sha256
+    binary: str    # sha256 (the TARGET, in diff context)
     q: str
     escalate: bool = False   # T2 provider: pcode_slice (default) -> taint_vex (angr)
+    base: str | None = None  # diff context (§6.1): enables the `delta` root vs this base
+
+
+class DiffRequest(BaseModel):
+    base: str      # sha256 of the older version
+    target: str    # sha256 of the newer version
 
 
 class ReadRequest(BaseModel):
@@ -137,10 +143,18 @@ def create_app(cfg: config.Config | None = None) -> FastAPI:
     @app.post("/query")
     def query(req: QueryRequest):
         try:
-            return run_query(store, req.binary, req.q, escalate=req.escalate)
+            return run_query(store, req.binary, req.q, escalate=req.escalate, base=req.base)
         except QueryError as e:
             detail = {"error": str(e), "explain": e.payload} if e.payload else str(e)
             raise HTTPException(400, detail=detail) from e
+
+    @app.post("/diff")
+    def diff(req: DiffRequest):
+        _require_binary(req.base)
+        _require_binary(req.target)
+        from hexql.vr.diff import get_diff
+        d = get_diff(store, req.base, req.target)
+        return {"base": req.base, "target": req.target, "diff_coverage": d["coverage"]}
 
     @app.post("/explain")
     def explain(req: QueryRequest):
