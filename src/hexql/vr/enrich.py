@@ -13,6 +13,7 @@ import bisect
 from collections import defaultdict
 from typing import Any
 
+from hexql.vr import secrets
 from hexql.vr.dictionary import ArgOfInterest, DICT_VERSION, SINKS, SOURCES, is_dangerous
 
 # structural barrier/sanitizer APIs (§6.5): a length-bounded call on the path is a
@@ -113,6 +114,29 @@ def _build_danger(edges_name, fanin_name, blocks_name, nargs_name):
     danger = {n: reach[n] for n in SINKS if n in reach}
     danger.update({n: reach[n] for n in wrappers})
     return danger, wrappers
+
+
+def _classify_strings(string_rows: list[dict]) -> dict:
+    """Sensitive-data classification (§6, Tier A): Shannon entropy + secret/high-entropy tags
+    from the vendored gitleaks dictionary (§secrets). Mutates each row in place — adds
+    `entropy` and `secret_kind`, and upgrades `cls` to `secret` (format match) or
+    `high_entropy` (tokenish blob, no match). `over_approx`: leads, not proofs. A format/entropy
+    class never clobbers an existing url/path/fmt/cmd classification except when a secret matches.
+    """
+    nsec = nhi = 0
+    for s in string_rows:
+        val = s.get("value") or ""
+        s["entropy"] = round(secrets.shannon(val), 2)
+        s.setdefault("secret_kind", "")
+        kind = secrets.match_secret(val)
+        if kind:
+            s["cls"] = "secret"
+            s["secret_kind"] = kind
+            nsec += 1
+        elif s.get("cls") in (None, "", "ascii") and secrets.is_high_entropy(val):
+            s["cls"] = "high_entropy"
+            nhi += 1
+    return {"secrets": nsec, "high_entropy": nhi}
 
 
 def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
@@ -222,8 +246,15 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
                 "site": exa, "function": exa, "reachable": True, "bias": "over_approx",
             })
 
+    secret_stats = _classify_strings(rows.get("string", []))
     coverage = _coverage(binary, funcs)
     coverage["wrappers_identified"] = len(wrappers)
+    # sensitive-data coverage honesty (§6.4): report ruleset version + how many upstream rules
+    # loaded, so a clean result is never ambiguous between "no secrets" and "rules failed to load".
+    coverage["secret_rules"] = f"{secrets.SECRET_RULES_LOADED}/{secrets.SECRET_RULES_TOTAL}"
+    coverage["secret_dict_version"] = secrets.SECRET_DICT_VERSION
+    coverage["secrets_found"] = secret_stats["secrets"]
+    coverage["high_entropy_strings"] = secret_stats["high_entropy"]
     return {"sink": sinks, "source": sources, "coverage": [coverage]}
 
 

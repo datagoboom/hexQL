@@ -69,8 +69,15 @@ dictionary instances + ~6 derived fields + 2 query operators — **no new backen
   `hexql/` context, fix the `binocular→hexql` inbox-mount drift so code + mount match the project).
   *Prereq for C1/C2b (need resolved indirect targets).*
 - **Phase 2 — sensitive-data (D).** Vendor gitleaks TOML → secret-format dictionary + loader; extend
-  `_classify_string` + add `string.entropy`; raw-const entropy scan (`const.class:key_material`).
-  Cheapest, pure T0, feeds C1/C3.
+  string classification (`secret`/`high_entropy`) + add `string.entropy`; raw-const entropy scan
+  (`const.class:key_material`). Cheapest, pure T0, feeds C1/C3.
+  - **2b — string-extraction completeness (coverage honesty).** The adapter's `_strings()` only
+    takes Ghidra-*defined* data and hardcodes `encoding="ascii"`, so UTF-16LE strings (`strings -e l`)
+    are under-captured and mislabeled — a real blind spot on PE/Windows/.NET targets where secrets,
+    URLs and config are routinely wide-char. Secret detection is only as good as the strings fed in,
+    so: label `string.encoding` honestly (ascii/utf16/...), add a wide-char pass (or a brute
+    fallback scan), and have `coverage` report string-extraction completeness. Verify on a real PE
+    target. Without this, "no secrets" on a Windows binary is ambiguous — exactly what §6.4 forbids.
 - **Phase 3 — `guard` entity + guard dictionary (C).** Reuses sink-dictionary machinery; unlocks C1 +
   the C3 compare half.
 - **Phase 4 — `avoiding` chain clause (C1).** The unguarded-reach query.

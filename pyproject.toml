@@ -28,6 +28,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "hexql.query" = ["*.lark"]
+"hexql.vr" = ["secret_rules/*.toml", "secret_rules/*.md"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

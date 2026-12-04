@@ -85,6 +85,9 @@ ENTITIES: dict[str, Entity] = {
         "value": Scalar("str"), "len": Scalar("int", col="length"),
         "encoding": Scalar("enum"), "section": Scalar("str"),
         "class": Scalar("enum", col="cls"),
+        # sensitive-data classification (computed in vr.enrich, §6): Shannon entropy and the
+        # matched secret-format rule id (`secret` class) — over_approx leads.
+        "entropy": Scalar("int"), "secret_kind": Scalar("str"),
     }),
     "var": Entity("var", "name", "fvars", {
         "name": Scalar("str"), "kind": Scalar("enum"), "type": Scalar("str"),
