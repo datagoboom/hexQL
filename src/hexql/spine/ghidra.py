@@ -70,6 +70,26 @@ class GhidraSpineAdapter(SpineAdapter):
     # -- binary ------------------------------------------------------------------
 
     @staticmethod
+    def _pe_dll_characteristics(path: str) -> int | None:
+        """The PE OptionalHeader DllCharacteristics word (hardening bits), or None if not PE.
+        Parsed from the file directly — DEP/ASLR/CFG live here, not in the ELF-centric fields."""
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read(0x400)
+        except OSError:
+            return None
+        import struct
+        if len(data) < 0x40 or data[:2] != b"MZ":
+            return None
+        e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+        # PE sig(4) + COFF header(20); DllCharacteristics sits at optional-header offset 0x46 for
+        # both PE32 and PE32+ (the width difference is after it).
+        off = e_lfanew + 4 + 20 + 0x46
+        if e_lfanew == 0 or off + 2 > len(data) or data[e_lfanew:e_lfanew + 2] != b"PE":
+            return None
+        return struct.unpack_from("<H", data, off)[0]
+
+    @staticmethod
     def _binary_info(program, path, sha256, import_names) -> BinaryInfo:
         lang = program.getLanguage()
         fmt = (program.getExecutableFormat() or "").lower()
@@ -80,13 +100,20 @@ class GhidraSpineAdapter(SpineAdapter):
         canary = any("__stack_chk" in n for n in import_names)
         fortify = any(n.endswith("_chk") for n in import_names)
         pic = bool(program.getImageBase() and "DYN" in str(program.getExecutableFormat() or ""))
+        nx = False
+        if norm == "pe":
+            # PE: map DllCharacteristics onto the hardening fields (ELF nx/pic are misleading here).
+            dc = GhidraSpineAdapter._pe_dll_characteristics(path)
+            if dc is not None:
+                nx = bool(dc & 0x0100)          # NX_COMPAT = DEP (PE's NX)
+                pic = bool(dc & 0x0040)          # DYNAMIC_BASE = ASLR (PE's PIC)
         return BinaryInfo(
             path=path, sha256=sha256, format=norm, arch=lang.getProcessor().toString().lower(),
             bits=int(lang.getLanguageDescription().getSize()),
             endian="big" if lang.isBigEndian() else "little", stripped=bool(stripped),
-            canary=canary, fortify=fortify, pic=pic,
+            canary=canary, fortify=fortify, pic=pic, nx=nx,
             baddr=_u64(program.getImageBase().getOffset()),
-            # nx / relro / signed / entropy / overlay: deeper ELF-header pass (later phase)
+            # relro / signed / entropy / overlay: deeper header pass (later phase)
         )
 
     # -- functions / call graph --------------------------------------------------
