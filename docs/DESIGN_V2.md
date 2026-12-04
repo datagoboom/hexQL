@@ -807,7 +807,10 @@ computed once and indexed, T2 memoized. Two additions:
 7. **Eval harness** — adopt Magma + recall@k as the standing benchmark. *(New — confirm.)*
 8. **Multi-binary scope** — the service holds a **library** of independently-analyzed binaries
    (file-per-binary, content-hash keyed; each query names its target). *Cross*-binary analysis
-   (bindiff / binary-vs-libs) is deferred. **Clarified.**
+   (bindiff / binary-vs-libs) was deferred in v2. **Being picked up (2026-12-03):** patch diffing
+   between two versions of the same target is specified in **§11** as a *correspondence fact-layer*
+   over two intact single-binary spines — additive, not a change to the single-binary core. Scope is
+   version-pair diffing (v1.0.0 vs v1.1.0); binary-vs-libs and N-way version trees remain deferred.
 9. **Fact store** — **RESOLVED: DuckDB, embedded, file-per-binary** (T0/T1 tables + `t2_cache`),
    with the call graph projected into memory for traversal/`chain`; the DB is storage + cache,
    not the query engine. SQLite is the fallback; kuzu declined. See §3.2.
@@ -831,6 +834,179 @@ computed once and indexed, T2 memoized. Two additions:
 - Not an exploit generator — reachability ≠ exploitability; that judgment is the agent's.
 - Not a fuzzy/semantic retriever — retrieval is deterministic and its misses are reported, not
   silent (§1.5, §8.5).
+- Not a standalone binary differ or a diffing GUI (§11) — patch diffing is folded into the same
+  fact / honesty / tier / read-back model as everything else; it is not a parallel product.
+
+---
+
+## 11. Patch diffing (cross-version bindiff)
+
+This section picks up open-decision #8. Patch diffing compares two versions of the **same** target
+(e.g. `v1.0.0` vs `v1.1.0`) and surfaces *what changed* as queryable facts. It is a core VR
+workflow — n-day analysis, silent-fix hunting, "diff the patch to find the bug" — so it sits
+squarely inside the triage-prioritizer mission (§10), not beside it.
+
+The design rule is the same one that governs the rest of hexQL: **diff is a new fact-layer, not a
+new mode.** Nothing in the single-binary path changes; patch diffing is purely additive.
+
+### 11.1 Prior art and positioning
+
+| System | Shape | Relationship to hexQL |
+|---|---|---|
+| **BinDiff** (zynamics → Google, now open) | call-graph + flow-graph structural matching; many matchers run in sequence, each emitting a confidence; results drive manual review | **The reference model.** hexQL borrows the *ladder of matchers, each with its own confidence* (§11.3) directly. Delta: hexQL's matches carry an explicit **`bias`** and its misses are reported as **`diff_coverage`** (§11.7), where BinDiff's "unmatched" is a silent gap. |
+| **Diaphora** (open-source, IDA) | many weak heuristics (fuzzy hashes, small-prime products, mnemonic histograms, call-graph), SQLite-backed, ranked matches | Confirms the "many weak signals, ranked, kept auditable" approach and the SQLite/embedded-store lineage (we use DuckDB, §3.2). Its heuristic catalogue is the menu §11.3 draws from. |
+| **BinExport / function fingerprints** | export CFG + call-graph features for matching | The fingerprint layer §11.3 needs — net-new for us (`hashing.py` is whole-file only today). |
+| **Dr. Disassembler** (differential Datalog, already cited §1.5) | incremental/differential recompute of binary facts | Precedent for *incremental* re-analysis; not required for v1 diffing (we diff two finished analyses), but the invalidation hook (§6.4 `freshness`) is where it would attach. |
+
+hexQL is **not a new differ**; it is the BinDiff/Diaphora *signal set* folded into hexQL's fact
+model — so a diff result is queryable with the same engine, carries the same honesty metadata, and
+reads back through the same tiered-IL ladder as every other fact.
+
+### 11.2 The one new concept: a correspondence layer over two intact spines
+
+hexQL rests on **one identity model per binary** (§3). Patch diffing spans two address spaces, and
+the trap to avoid is fusing them into a shared model — the cross-engine reconciliation failure that
+sank the v2 backend split. We do not fuse.
+
+- **Both versions are analyzed independently, exactly as today.** `v1.0.0` and `v1.1.0` each get
+  their own Ghidra spine, their own `<hash>.ddb`, their own warm Context. Neither is aware of the
+  other.
+- **The diff is a third artifact: a *correspondence*** — a function (and, lazily, block) matching
+  between the two, plus a per-entity change classification. It sits *above* two intact identity
+  models; it does not merge them. This is the single genuinely new concept in the system: a
+  relation between two address spaces, as opposed to a fact about one.
+- **Keyed by the ordered pair `(sha_base, sha_target)`** and memoized in a pair-keyed sidecar
+  (`<base>__<target>.diff.json`), mirroring the `t2.json` memo cache (§3.2). A seen pair skips
+  re-matching, just as a seen binary skips re-analysis.
+
+```
+   v1.0.0 ──► Ghidra ──► <hash_a>.ddb   (intact spine, §3)        ┐
+                                                                  ├─►  matcher (§11.3)  ──►  <a>__<b>.diff.json
+   v1.1.0 ──► Ghidra ──► <hash_b>.ddb   (intact spine, §3)        ┘     correspondence + change class   (pair-keyed memo)
+                                                                             │
+                                               query names the pair ──►  `delta` root + cross-version read-back
+```
+
+### 11.3 The matcher — the real domain artifact
+
+As the dangerous-API dictionary (§6.2) is the domain artifact for sink enumeration, the **matcher
+ladder** is the domain artifact for diffing: a sequence of signals, cheap→expensive, each recording
+its own `method` / `confidence` / `bias`. Anchors run first and pin down the easy matches; the
+expensive structural pass only has to resolve what the anchors left over.
+
+| Signal | Technique | Tier | `method` / confidence / bias |
+|---|---|---|---|
+| **Byte-identical function** | hash of length-normalized instruction bytes (relocation/addr operands masked) | T1 | `exact` / high / **exact** |
+| **Symbol-name anchor** (not stripped) | equal demangled name ⇒ candidate pair | T1 | `symbol_name` / high / exact |
+| **CFG fingerprint** | (block count, edge count, loop headers, call-out degree, mnemonic histogram) | T1 | `cfg_hash` / med / under_approx |
+| **Call-graph propagation** | iterate: two functions match if enough of their already-matched callers/callees agree (BinDiff's propagation) — fixpoint | T2 | `callgraph` / med / under_approx |
+| **Fuzzy instruction** | mnemonic n-gram / small-prime-product similarity on the remainder | T2 | `fuzzy` / low / **over_approx** (invents false pairings) |
+
+**Unmatched is tri-state, like `tainted` (§2.3).** A function with no match is `unmatched` carrying
+`bias:under_approx` — "no counterpart *found*," never "no counterpart *exists*." This is load-bearing:
+an apparently-`added` function may simply be one the matcher failed to align, and the agent must be
+able to tell "genuinely new code" from "matcher gave up." The two directions of error coexist on the
+ladder exactly as they do on the sink ladder (§6.3): fuzzy matching over-approximates (false pairs),
+while cfg/propagation under-approximate (missed pairs).
+
+**Change classification** (per matched pair, and per unmatched function):
+
+- `identical` — exact match, zero instruction churn.
+- `modified` — matched, but the bodies differ; carries a `similarity` score (0–100) and a `churn`
+  (changed-instruction count). This is the triage-rich bucket.
+- `added` — in target, unmatched in base (`bias:under_approx`: possibly a miss).
+- `removed` — in base, unmatched in target.
+
+### 11.4 DSL surface — the `delta` root
+
+Diffing adds **one entity root, `delta`**, registered in `schema.py` exactly like `sink` (a
+computed projection, not an adapter table). No grammar change: `delta` reuses the whole qualifier /
+traversal / `order_by` / `group_by` engine. Each `delta` row is a matched-or-unmatched function
+pair, carrying addresses into **both** address spaces for read-back.
+
+| Root | Tier | Fields | Traversals |
+|---|---|---|---|
+| `delta` | T1/⚡ | `**change_kind**` (identical\|modified\|added\|removed) · `similarity` · `churn` · `match_method` · `confidence` · `bias` · `base_addr` · `target_addr` | `function` (→ the **target**-side function, so all of §4.4's function fields/sinks compose) · `base` (read-back ref into the **base** version) |
+
+A query is put in **diff context** by naming a base: `POST /query { binary: <target>, base: <base>, q }`.
+When `base` is present, `delta` (and `delta.function.*`) resolve against the cached pair. Without a
+`base`, every existing single-binary query behaves exactly as before.
+
+```
+# ── what changed, and where the risk moved ──────────────────────────────────
+delta.change_kind:modified                                   # the churn set, base vs target
+delta.change_kind:added                                      # new functions — prime n-day surface
+delta.change_kind:modified order_by delta.similarity asc     # most-rewritten functions first
+delta.change_kind:modified delta.function.sinks.category:MEM_COPY   # changed fns that touch a memcpy-class sink
+delta.change_kind:added delta.function.indirect_calls>0            # new control-flow-hijack surface
+delta.change_kind:modified delta.function.canary:false delta.function.maxbuf>256  # changed, big stack buf, no canary
+delta.confidence:low                                         # matcher was unsure — manual-review candidates
+delta group_by delta.change_kind                             # patch shape at a glance
+```
+
+The payoff: **the diff composes with the sink/taint/hardening facts hexQL already computes.** "Which
+*changed* function sits on a barrier-free path to a tainted memcpy" is one query over the existing
+machinery — that *is* the silently-patched-bug finder.
+
+### 11.5 Read-back — side-by-side
+
+`/read` gains a `side` and an optional `base`: `POST /read { binary: <target>, base: <base>, addr,
+level, side }` with `side ∈ {base, target, both}`. For `both`, read-back returns the two bodies at
+the matched addresses with the **changed instructions annotated** — the same GTIRB-AuxData side-table
+mechanism (§7.2) that already marks tainted operands, now marking the churn. The query points at the
+changed function near the sink; read-back hands back *the delta with the reasoning attached*.
+Partial-path mode (§7.2) carries over: for a `fuzzy`/low-confidence match, read-back can show the
+block alignment up to where the matcher stopped trusting itself.
+
+### 11.6 Cost tiers & the pair cache
+
+- **T0/T1 matchers** (`exact`, `symbol_name`, `cfg_hash`) run eagerly when `/diff` is called and are
+  memoized; they resolve the bulk of a typical point-release where most functions are untouched.
+- **T2 matchers** (`callgraph` propagation, `fuzzy`) run only on the unmatched remainder, and the
+  fan-out guard (§4.7) has a direct analogue: refuse an unanchored all-pairs fuzzy match (O(n²)
+  across two large binaries) and report it, the same way an unbounded T2 slice query is refused.
+- **Pair-keyed memo.** `<base>__<target>.diff.json` stores the correspondence + classification +
+  per-match provenance, versioned by `analysis_ver` of *both* sides (if either binary is
+  re-analyzed, the diff is stale — feeds `diff_coverage.freshness`).
+
+`POST /diff { base, target }` → `{ pair_id, diff_coverage }`, async/memoized like `/analyze`.
+
+### 11.7 `diff_coverage` (built-in honesty)
+
+So "no interesting changes" is never ambiguous between *clean patch* and *the matcher couldn't align
+the versions*:
+
+```
+diff_coverage = {
+  overall:       full | partial | low,
+  base: { sha, functions: N },  target: { sha, functions: M },
+  matched:       { exact: .., symbol_name: .., cfg_hash: .., callgraph: .., fuzzy: .. },
+  unmatched:     { base: r, target: s },         # r "removed?", s "added?" — both under_approx
+  match_rate:    0.0–1.0,                         # matched / max(N, M)
+  freshness:     { base_ver, target_ver, stale: false },
+  reasons:       ["7 target functions unmatched (stripped, no cfg anchor)"],
+}
+```
+
+Degrades predictably: **both sides symbol-rich → `full`**; **stripped + heavy inlining differences →
+`partial`**; **packed/obfuscated either side → `low`**. Queryable (`diff_coverage.overall:partial`).
+This is the deterministic counterpart to a learned binary-similarity model whose misses are silent.
+
+### 11.8 Ranking
+
+Patch diffing extends the ranked-retrieval model (§8.5) with one documented term: a **changed**
+function that **introduces or newly sits adjacent to** a dangerous sink, **barrier-free**, is the top
+triage lead. `added`/`modified` lift the default sink score; `identical`/`removed` demote it. The
+score stays a named, versioned artifact — the diff adds an input, not a parallel ranker.
+
+### 11.9 What stays deferred (behind measurement)
+
+Consistent with the BN-cutover discipline (§3.1): **per-root change-awareness** — pair-scoped queries
+where *every* root (`function.changed`, `sink.in:added_code`) is diff-aware, requiring a Context that
+spans two stores — is **not** v1. v1 is the `delta` root over two intact Contexts (above). Deep
+integration is spent only if the matcher's measured match-rate on real version pairs proves good
+enough that the facts are trustworthy to build on. Block-level diffing, N-way version trees, and
+binary-vs-shared-lib provenance remain out of scope.
 
 ---
 
@@ -856,6 +1032,10 @@ computed once and indexed, T2 memoized. Two additions:
 - **GTIRB** — Schulte et al., 2019 (IR for binaries; AuxData side tables). **Datalog
   Disassembly / ddisasm** — Flores-Montoya & Schulte, 2019/2020. **Dr. Disassembler** (Trail of
   Bits; incremental/differential Datalog). **Manifold**, 2026 (declarative RE, multi-level IR).
+- **BinDiff** (zynamics → Google, open-sourced 2023) — structural call-graph/flow-graph matching with
+  a sequence of confidence-scored matchers. **Diaphora** — open-source program diffing (fuzzy hashes,
+  small-prime products, mnemonic histograms, call-graph), SQLite-backed. **BinExport** — CFG/call-graph
+  feature export for matching. The signal set hexQL folds into its fact model (§11).
 - **MCP tool-overload** — RAG-MCP and 2026 measurements: tool-selection accuracy ~43% → <14% as
   catalogue grows; degradation knee ~40 tools; platform caps ~80–128; GhidraMCP exposes ~110
   tools.
