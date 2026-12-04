@@ -38,7 +38,9 @@ class BinaryInfo:
     canary: bool = False
     relro: str = "none"       # none / partial / full
     fortify: bool = False
-    signed: bool = False
+    signed: bool = False      # Authenticode (PE security directory present)
+    cfg: bool = False         # Control Flow Guard (PE DllCharacteristics GUARD_CF)
+    version: str = ""         # extracted file version (PE VS_FIXEDFILEINFO) — lineage verification
     entropy: float = 0.0
     has_overlay: bool = False
     baddr: int = 0          # image base (for cross-engine address rebasing, §4.4)

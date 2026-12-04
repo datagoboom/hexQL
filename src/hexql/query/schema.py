@@ -41,6 +41,7 @@ ENTITIES: dict[str, Entity] = {
         "endian": Scalar("str"), "stripped": Scalar("bool"), "static": Scalar("bool"),
         "pic": Scalar("bool"), "nx": Scalar("bool"), "canary": Scalar("bool"),
         "relro": Scalar("enum"), "fortify": Scalar("bool"), "signed": Scalar("bool"),
+        "cfg": Scalar("bool"), "version": Scalar("str"),
         "entropy": Scalar("num"), "has_overlay": Scalar("bool"), "baddr": Scalar("int"),
     }, {
         "sink_coverage": Relation("coverage", collection=False),

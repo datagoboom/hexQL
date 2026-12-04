@@ -70,24 +70,46 @@ class GhidraSpineAdapter(SpineAdapter):
     # -- binary ------------------------------------------------------------------
 
     @staticmethod
-    def _pe_dll_characteristics(path: str) -> int | None:
-        """The PE OptionalHeader DllCharacteristics word (hardening bits), or None if not PE.
-        Parsed from the file directly — DEP/ASLR/CFG live here, not in the ELF-centric fields."""
+    def _pe_facts(path: str) -> dict | None:
+        """PE-native hardening facts parsed straight from the file (DEP/ASLR/CFG from
+        DllCharacteristics; Authenticode from the security data directory). None if not PE.
+        Works for PE32 and PE32+; these replace the misleading ELF-centric fields on PE."""
+        import struct
         try:
             with open(path, "rb") as fh:
-                data = fh.read(0x400)
+                data = fh.read(0x600)
         except OSError:
             return None
-        import struct
         if len(data) < 0x40 or data[:2] != b"MZ":
             return None
-        e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
-        # PE sig(4) + COFF header(20); DllCharacteristics sits at optional-header offset 0x46 for
-        # both PE32 and PE32+ (the width difference is after it).
-        off = e_lfanew + 4 + 20 + 0x46
-        if e_lfanew == 0 or off + 2 > len(data) or data[e_lfanew:e_lfanew + 2] != b"PE":
+        e = struct.unpack_from("<I", data, 0x3C)[0]
+        if e == 0 or e + 0x60 > len(data) or data[e:e + 2] != b"PE":
             return None
-        return struct.unpack_from("<H", data, off)[0]
+        magic = struct.unpack_from("<H", data, e + 24)[0]
+        pe32plus = magic == 0x20b
+        dc = struct.unpack_from("<H", data, e + 4 + 20 + 0x46)[0]   # DllCharacteristics
+        # data directories start at optional-header off 0x60 (PE32) / 0x70 (PE32+); security = idx 4
+        dd = e + 4 + 20 + (0x70 if pe32plus else 0x60) + 4 * 8
+        sec_size = struct.unpack_from("<I", data, dd + 4)[0] if dd + 8 <= len(data) else 0
+        return {
+            "dep": bool(dc & 0x0100), "aslr": bool(dc & 0x0040),
+            "cfg": bool(dc & 0x4000), "signed": sec_size > 0,
+        }
+
+    @staticmethod
+    def _pe_version(path: str) -> str:
+        """FileVersion from the PE VS_FIXEDFILEINFO resource — the 'extracted second opinion' a
+        lineage uses to verify a declared release label (DESIGN §6.2). '' if absent/not PE."""
+        import struct
+        try:
+            data = open(path, "rb").read()
+        except OSError:
+            return ""
+        i = data.find(b"\xbd\x04\xef\xfe")          # VS_FIXEDFILEINFO signature (LE)
+        if i < 0 or i + 24 > len(data):
+            return ""
+        ms, ls = struct.unpack_from("<II", data, i + 8)   # dwFileVersionMS / LS
+        return f"{ms >> 16}.{ms & 0xffff}.{ls >> 16}.{ls & 0xffff}"
 
     @staticmethod
     def _binary_info(program, path, sha256, import_names) -> BinaryInfo:
@@ -101,19 +123,25 @@ class GhidraSpineAdapter(SpineAdapter):
         fortify = any(n.endswith("_chk") for n in import_names)
         pic = bool(program.getImageBase() and "DYN" in str(program.getExecutableFormat() or ""))
         nx = False
+        cfg = False
+        signed = False
+        version = ""
         if norm == "pe":
-            # PE: map DllCharacteristics onto the hardening fields (ELF nx/pic are misleading here).
-            dc = GhidraSpineAdapter._pe_dll_characteristics(path)
-            if dc is not None:
-                nx = bool(dc & 0x0100)          # NX_COMPAT = DEP (PE's NX)
-                pic = bool(dc & 0x0040)          # DYNAMIC_BASE = ASLR (PE's PIC)
+            # PE: hardening + version live in the PE header/resources, not the ELF-centric fields.
+            pe = GhidraSpineAdapter._pe_facts(path)
+            if pe is not None:
+                nx = pe["dep"]          # NX_COMPAT = DEP (PE's NX)
+                pic = pe["aslr"]         # DYNAMIC_BASE = ASLR (PE's PIC)
+                cfg = pe["cfg"]          # Control Flow Guard
+                signed = pe["signed"]    # Authenticode (security directory present)
+            version = GhidraSpineAdapter._pe_version(path)
         return BinaryInfo(
             path=path, sha256=sha256, format=norm, arch=lang.getProcessor().toString().lower(),
             bits=int(lang.getLanguageDescription().getSize()),
             endian="big" if lang.isBigEndian() else "little", stripped=bool(stripped),
-            canary=canary, fortify=fortify, pic=pic, nx=nx,
-            baddr=_u64(program.getImageBase().getOffset()),
-            # relro / signed / entropy / overlay: deeper header pass (later phase)
+            canary=canary, fortify=fortify, pic=pic, nx=nx, cfg=cfg, signed=signed,
+            version=version, baddr=_u64(program.getImageBase().getOffset()),
+            # relro / entropy / overlay: deeper header pass (later phase)
         )
 
     # -- functions / call graph --------------------------------------------------
@@ -282,8 +310,9 @@ class GhidraSpineAdapter(SpineAdapter):
             val = str(data.getValue() or "")
             if not val:
                 continue
-            out.append(StringLit(value=val, length=len(val), encoding="ascii",
-                                 section=None, cls=_classify_string(val)))
+            out.append(StringLit(value=val, length=len(val),
+                                 encoding=_str_encoding(data), section=None,
+                                 cls=_classify_string(val)))
         return out
 
     @staticmethod
@@ -332,6 +361,21 @@ class GhidraSpineAdapter(SpineAdapter):
                 out.append(Xref(frm=_u64(src.getOffset()),
                                 to=_u64(ref.getToAddress().getOffset()), type=kind))
         return out
+
+
+def _str_encoding(data) -> str:
+    """Honest encoding from Ghidra's string data type (UTF-16 wide strings — common on PE/Windows
+    — were silently labeled 'ascii' before). Falls back to ascii when the type is unknown."""
+    try:
+        dt = data.getDataType()
+        nm = (dt.getName() if dt else "").lower()
+    except Exception:
+        return "ascii"
+    if "unicode32" in nm or "utf-32" in nm or "utf32" in nm:
+        return "utf-32"
+    if "unicode" in nm or "utf-16" in nm or "utf16" in nm or "wchar" in nm:
+        return "utf-16"
+    return "ascii"
 
 
 def _classify_string(s: str) -> str:

@@ -9,11 +9,11 @@ from hexql.store import FactStore
 from hexql.vr.lineage import build_lineage
 
 
-def _bin(sha):
+def _bin(sha, version=""):
     return BinaryInfo(path=f"/nonexistent/{sha}", sha256=sha, format="elf", arch="x86", bits=64,
                       endian="little", stripped=False, static=False, pic=False, nx=True,
-                      canary=False, relro="full", fortify=False, signed=False, entropy=6.0,
-                      has_overlay=False, baddr=0x400000)
+                      canary=False, relro="full", fortify=False, signed=False, version=version,
+                      entropy=6.0, has_overlay=False, baddr=0x400000)
 
 
 def _fn(addr, name, nblocks, edges, size):
@@ -23,9 +23,22 @@ def _fn(addr, name, nblocks, edges, size):
                     canary=False, is_entry=False)
 
 
-def _ents(sha, funcs):
-    return Entities(binary=_bin(sha), functions=funcs, calls=[], sections=[], imports=[],
+def _ents(sha, funcs, version=""):
+    return Entities(binary=_bin(sha, version), functions=funcs, calls=[], sections=[], imports=[],
                     exports=[], symbols=[], strings=[], vars=[], blocks=[], xrefs=[])
+
+
+def test_version_check_flags_mismatch(tmp_path):
+    # §6.2: declared release label vs version extracted from the binary; a disagreement is flagged
+    # (repackaged / mislabeled). Declared ordering stays authoritative — this only reports.
+    store = FactStore(str(tmp_path / "store"))
+    a, b = "a" * 64, "b" * 64
+    store.write(_ents(a, [A], version="2.4.1.0"))   # declared 2.5 -> extracted 2.4.1.0 -> MISMATCH
+    store.write(_ents(b, [B], version="1.1.4.0"))   # declared 1.1 -> extracted 1.1.4.0 -> ok
+    lin = build_lineage(store, [(a, "2.5"), (b, "1.1")])
+    vc = {v["release"]: v for v in lin["version_check"]}
+    assert vc["2.5"]["mismatch"] is True and vc["2.5"]["extracted_version"] == "2.4.1.0"
+    assert vc["1.1"]["mismatch"] is False
 
 
 # distinct, stable cfg signatures so adjacent cfg_hash matching threads identity

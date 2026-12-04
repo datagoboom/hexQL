@@ -285,6 +285,13 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
     coverage["secrets_found"] = secret_stats["secrets"]
     coverage["high_entropy_strings"] = secret_stats["high_entropy"]
     coverage["guards_identified"] = len(guards)
+    # string-extraction completeness (§P7): honest encoding breakdown so a PE/Windows binary's
+    # UTF-16 strings are visible and a secret miss isn't masked by a mislabeled wide string.
+    enc_counts: dict[str, int] = {}
+    for s in rows.get("string", []):
+        e = s.get("encoding") or "ascii"
+        enc_counts[e] = enc_counts.get(e, 0) + 1
+    coverage["strings_by_encoding"] = enc_counts
     return {"sink": sinks, "source": sources, "guard": guards, "coverage": [coverage]}
 
 

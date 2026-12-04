@@ -38,7 +38,8 @@ CREATE TABLE bininfo (
     schema_version INTEGER, sha256 VARCHAR, path VARCHAR, format VARCHAR, arch VARCHAR,
     bits INTEGER, endian VARCHAR, stripped BOOLEAN, static BOOLEAN, pic BOOLEAN,
     nx BOOLEAN, canary BOOLEAN, relro VARCHAR, fortify BOOLEAN, signed BOOLEAN,
-    entropy DOUBLE, has_overlay BOOLEAN, baddr UBIGINT, function_count INTEGER
+    cfg BOOLEAN, version VARCHAR, entropy DOUBLE, has_overlay BOOLEAN, baddr UBIGINT,
+    function_count INTEGER
 );
 CREATE TABLE functions (
     addr UBIGINT, name VARCHAR, size UBIGINT, nargs INTEGER, nlocals INTEGER,
@@ -78,7 +79,8 @@ def _rows(e: Entities) -> dict[str, list[tuple]]:
     return {
         "bininfo": [(SCHEMA_VERSION, b.sha256, b.path, b.format, b.arch, b.bits, b.endian,
                      b.stripped, b.static, b.pic, b.nx, b.canary, b.relro, b.fortify,
-                     b.signed, b.entropy, b.has_overlay, b.baddr, len(e.functions))],
+                     b.signed, b.cfg, b.version, b.entropy, b.has_overlay, b.baddr,
+                     len(e.functions))],
         "functions": [(f.addr, f.name, f.size, f.nargs, f.nlocals, f.nblocks, f.edges,
                        f.complexity, f.stackframe, f.maxbuf, f.indirect_calls, f.variadic,
                        f.recursive, f.has_loop, f.canary, f.is_entry) for f in e.functions],

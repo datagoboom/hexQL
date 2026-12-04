@@ -64,6 +64,16 @@ def build_lineage(store, releases: list[tuple[str, str]]) -> dict[str, Any]:
     for node in info:
         comps[uf.find(node)].append(node)
 
+    # version verification (§6.2): compare the DECLARED release label against the version
+    # extracted from the binary (PE VS_FIXEDFILEINFO). A mismatch is a VR signal — repackaged,
+    # backdoored, or mislabeled. Declared ordering stays authoritative; this only flags disagreement.
+    version_check: list[dict] = []
+    for sha, label in releases:
+        bi = store.load_rows(sha, "bininfo")
+        extracted = ((bi[0].get("version") if bi else "") or "")
+        mismatch = bool(extracted) and label not in extracted and extracted not in label
+        version_check.append({"release": label, "extracted_version": extracted, "mismatch": mismatch})
+
     labels_in_order = [lbl for _, lbl in releases]
     lineages: list[dict] = []
     for nodes in comps.values():
@@ -87,4 +97,5 @@ def build_lineage(store, releases: list[tuple[str, str]]) -> dict[str, Any]:
             "addr_by_release": {a["label"]: a["addr"] for a in apps},
         })
     lineages.sort(key=lambda l: (-l["n_changes"], l["name"]))
-    return {"releases": labels_in_order, "n_functions": len(lineages), "lineages": lineages}
+    return {"releases": labels_in_order, "n_functions": len(lineages),
+            "version_check": version_check, "lineages": lineages}
