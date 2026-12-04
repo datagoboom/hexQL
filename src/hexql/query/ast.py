@@ -135,6 +135,13 @@ class Maxhops:
     n: int
 
 
+@dataclass(frozen=True)
+class Avoiding:
+    """A chain clause (§12): exclude call-graph paths that cross any function pinned by
+    `expr` (e.g. `avoiding (guard.kind:authz)` = paths crossing no authz check)."""
+    expr: "Expr"
+
+
 Clause = OrderBy | Limit | GroupBy | Ignore
 
 
@@ -151,12 +158,12 @@ class FilterQuery:
 class ChainQuery:
     src: Expr
     dst: Expr
-    clauses: tuple[Clause | Maxhops, ...]
+    clauses: tuple[Clause | Maxhops | Avoiding, ...]
 
 
 Query = FilterQuery | ChainQuery
 
-_MARKERS = {"ORDERBY", "LIMITKW", "GROUPBY", "MAXHOPS", "CHAIN", "ARROW"}
+_MARKERS = {"ORDERBY", "LIMITKW", "GROUPBY", "MAXHOPS", "CHAIN", "ARROW", "AVOIDING"}
 
 
 def _tok(children):
@@ -248,6 +255,9 @@ class _Build(Transformer):
 
     def maxhops(self, c):
         return Maxhops(int(str(_tok(c)[0])))
+
+    def avoiding(self, c):
+        return Avoiding(_tok(c)[0])
 
     def selector(self, c):
         return c[0]

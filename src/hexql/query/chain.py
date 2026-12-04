@@ -20,13 +20,18 @@ _EXPLORE_CAP = 200_000
 
 
 def k_shortest(ctx: Context, starts: set[int], targets: set[int],
-               maxhops: int, k: int) -> list[list[int]]:
-    """Up to k shortest simple paths (as function-addr lists) from any start to any target."""
+               maxhops: int, k: int, avoid: frozenset[int] = frozenset()) -> list[list[int]]:
+    """Up to k shortest simple paths (as function-addr lists) from any start to any target.
+
+    `avoid` functions are *walls*: no returned path may include one. This powers the
+    absence-detection query (§12) — `avoiding (guard.kind:authz)` yields only paths that
+    cross no authz check, i.e. the unguarded ones. A start or target that is itself a wall
+    cannot anchor an unguarded path."""
     if not starts or not targets:
         return []
     results: list[list[int]] = []
     seen: set[tuple[int, ...]] = set()
-    dq: deque[list[int]] = deque([s] for s in starts)
+    dq: deque[list[int]] = deque([s] for s in starts if s not in avoid)
     explored = 0
 
     while dq and len(results) < k and explored < _EXPLORE_CAP:
@@ -42,14 +47,14 @@ def k_shortest(ctx: Context, starts: set[int], targets: set[int],
         if len(path) - 1 >= maxhops:
             continue
         for ca in ctx.callee_addrs(node):
-            if ca not in path:           # simple path (no cycles)
+            if ca not in path and ca not in avoid:   # simple path, never through a wall
                 dq.append(path + [ca])
     return results
 
 
 def run_chain(ctx: Context, starts: set[int], targets: set[int],
-              maxhops: int, k: int) -> dict[str, Any]:
-    paths = k_shortest(ctx, starts, targets, maxhops, k)
+              maxhops: int, k: int, avoid: frozenset[int] = frozenset()) -> dict[str, Any]:
+    paths = k_shortest(ctx, starts, targets, maxhops, k, avoid)
     nodes = lambda p: [{"addr": a, "name": ctx.func_label(a)} for a in p]
     witness = nodes(paths[0]) if paths else []
     return {
@@ -59,5 +64,6 @@ def run_chain(ctx: Context, starts: set[int], targets: set[int],
         "witness": witness,
         "paths": [nodes(p) for p in paths],
         "count": len(paths),
+        "avoided": len(avoid),
         "coverage": getattr(ctx, "coverage", {}),
     }

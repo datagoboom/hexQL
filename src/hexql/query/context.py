@@ -6,6 +6,7 @@ call graph rather than stored, keeping the fact file lean. Graph traversal runs 
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict, deque
 
 from hexql.query.schema import ENTITIES, resolve_root
@@ -15,6 +16,14 @@ from hexql.vr import enrich
 # roots that are computed (vr.enrich) or loaded from a side store, not from a fact table
 _COMPUTED = {"sink", "source", "guard", "coverage"}
 _SIDE = {"annotation"}
+
+# request-handler / callback entry points (§12 C1): the untrusted attack surface a sink is
+# reached from. Structural proxy — exported functions ∪ name-matched handlers — so it is
+# over_approx (a config setter is exported too). Function-pointer-registered handlers need T2
+# (resolving the pointer passed to a registration API); a later rung.
+_HANDLER_NAME = re.compile(
+    r"(handler|handle_|request_handler|dispatch|_cb\b|callback|"
+    r"on_(connect|message|request|data|read|accept))", re.IGNORECASE)
 
 # T2 slice fields that fold onto a sink row (dest-buffer, length-bound, int-overflow primitives)
 _T2_SINK_FIELDS = ("dest_kind", "dest_size", "stack_oob_risk", "len_bound",
@@ -72,6 +81,7 @@ class Context:
             self._vars_by_func[v["func"]].append(v)
 
         self._compute_reachability(funcs)
+        self._mark_handlers(funcs)
 
         # VR enrichment: sinks/sources/coverage + import.dangerous/callsites (§6).
         binfo = self._rows.get("binary") or [{}]
@@ -182,6 +192,14 @@ class Context:
         for sk in self._rows["sink"]:
             sk["source_reachable"] = sk["function"] in reach
             sk["score"] = score_sink(sk, self._func_by_addr.get(sk["function"]))
+
+    def _mark_handlers(self, funcs: list[dict]) -> None:
+        """Mark request-handler / callback entry points (§12 C1). Exported functions ∪
+        name-matched handlers; over_approx. The chain source for unguarded-reach queries."""
+        exported = {e["addr"] for e in self._rows.get("export", []) if e.get("addr") is not None}
+        for f in funcs:
+            nm = f.get("name") or ""
+            f["is_handler"] = (f["addr"] in exported) or bool(_HANDLER_NAME.search(nm))
 
     def _compute_reachability(self, funcs: list[dict]) -> None:
         """BFS over the callee graph from the consumer-reachable surface (DESIGN_V2 §4.4).

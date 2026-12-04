@@ -297,10 +297,10 @@ def _selector_functions(ctx: Context, expr: ast.Expr) -> set[int]:
             continue
         if root == "function":
             a = r.get("addr")
-        elif root in ("sink", "source"):
+        elif root in ("sink", "source", "guard"):
             a = r.get("function")
         else:
-            raise EvalError(f"chain endpoints must be function/sink/source, not {root!r}")
+            raise EvalError(f"chain selector must be function/sink/source/guard, not {root!r}")
         if a is not None:
             out.add(a)
     return out
@@ -314,7 +314,11 @@ def evaluate(query: ast.Query, ctx: Context) -> dict[str, Any]:
         k = next((c.n for c in query.clauses if isinstance(c, ast.Limit)), 1)
         starts = _selector_functions(ctx, query.src)
         targets = _selector_functions(ctx, query.dst)
-        return run_chain(ctx, starts, targets, maxhops, k)
+        avoid: set[int] = set()
+        for c in query.clauses:
+            if isinstance(c, ast.Avoiding):
+                avoid |= _selector_functions(ctx, c.expr)
+        return run_chain(ctx, starts, targets, maxhops, k, frozenset(avoid))
 
     fq: ast.FilterQuery = query
 

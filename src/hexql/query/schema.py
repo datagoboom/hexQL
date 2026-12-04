@@ -54,6 +54,7 @@ ENTITIES: dict[str, Entity] = {
         "has_loop": Scalar("bool"),
         "canary": Scalar("bool"), "is_entry": Scalar("bool"),
         "reachable": Scalar("bool"), "entry_distance": Scalar("int"),
+        "is_handler": Scalar("bool"),   # §12 C1: request-handler / callback entry point
     }, {
         "callees": Relation("function", True), "callers": Relation("function", True),
         "blocks": Relation("block", True), "vars": Relation("var", True),

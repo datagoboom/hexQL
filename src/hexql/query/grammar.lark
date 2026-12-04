@@ -46,6 +46,7 @@ selector: "(" expr ")"
 cclause: MAXHOPS INT        -> maxhops
        | LIMITKW INT        -> limit
        | ORDERBY path ORDER? -> order_by
+       | AVOIDING selector   -> avoiding
 
 value: ESCAPED_STRING -> dstr
      | SINGLE         -> sstr
@@ -60,6 +61,7 @@ _IN.7:  "in" | "IN"
 CHAIN.8: "chain"
 ARROW.8: "->"
 MAXHOPS.7: "maxhops"
+AVOIDING.7: "avoiding"
 ORDERBY.7: "order_by"
 LIMITKW.7: "limit"
 GROUPBY.7: "group_by"
