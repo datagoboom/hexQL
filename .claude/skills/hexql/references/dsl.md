@@ -126,6 +126,11 @@ recognition (`png_malloc`, `xmalloc`, not just libc `malloc`). Fields:
 - **T2 primitives** (folded on escalate / `arg[N]` resolution): `dest_kind` `dest_size`
   `stack_oob_risk` (fixed-stack-buffer overflow), `len_bound` `size_arith` `int_overflow_risk`
   (integer-overflow-in-size), `freed_origin` `use_after_free` `double_free` (lifetime, MEM_FREE).
+- `t2_resolved` — **honesty flag**: did a T2 slice actually examine this sink? On `escalate`,
+  taint is resolved for the top-K by score, and the *structural* facts (`size_arith`/
+  `int_overflow_risk`/`dest_kind`) for **every** size-bearing sink. `t2_resolved:false` means the
+  T2 fields above are untouched DEFAULTS, not determinations — so `int_overflow_risk:false` on an
+  un-resolved sink is "not examined", not "safe". `size_arith`/`int_overflow_risk` need `escalate`.
 
 A **guard** is the *check* half of the model — a recognized auth/lock/path/ct-compare callsite
 (dictionary ⋈ xref), symmetric with `sink`. Use it to find *missing* checks via `avoiding`
