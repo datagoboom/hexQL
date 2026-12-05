@@ -343,6 +343,14 @@ def evaluate(query: ast.Query, ctx: Context) -> dict[str, Any]:
     if ent is None:
         raise EvalError(f"unknown return type {root!r}")
 
+    # T2 escalation runs BEFORE filtering so a filter/order on a resolved T2 field (tainted,
+    # int_overflow_risk, size_arith, dest_kind, use_after_free, ...) sees the resolved value, not
+    # the pre-slice default. rank_with_taint slices the top-K for taint; resolve_struct_facts adds
+    # the cheap structural facts across ALL size-bearing sinks (honest whole-set coverage, §6.7).
+    if root == "sink" and getattr(ctx, "escalate", False):
+        ctx.rank_with_taint()
+        ctx.resolve_struct_facts()
+
     has_limit = any(isinstance(c, ast.Limit) for c in fq.clauses)
     rows = _plan_rows(ctx, root, fq.expr, has_limit)
 
@@ -356,11 +364,6 @@ def evaluate(query: ast.Query, ctx: Context) -> dict[str, Any]:
                           key=lambda d: (-d["count"], d["label"]))
         return {"type": "aggregate", "count": len(out_rows), "rows": out_rows,
                 "coverage": getattr(ctx, "coverage", {})}
-
-    # taint-assist ranking (§T*): on an escalated sink query, resolve taint for the top
-    # structural candidates and re-score before ordering (no-op when nothing resolves).
-    if root == "sink" and getattr(ctx, "escalate", False):
-        ctx.rank_with_taint()
 
     order_by = next((c for c in fq.clauses if isinstance(c, ast.OrderBy)), None)
     if order_by is not None:

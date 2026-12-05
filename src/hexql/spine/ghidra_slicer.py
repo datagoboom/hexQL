@@ -53,13 +53,13 @@ class GhidraPcodeSlicer:
     def __init__(self, binary_path: str):
         self.path = binary_path
 
-    def slice_arg(self, sink: dict, n: int) -> dict:
+    def slice_arg(self, sink: dict, n: int, taint: bool = True) -> dict:
         try:
-            return self._slice(sink, n)
+            return self._slice(sink, n, taint)
         except Exception as e:
             return _undet('exc:'+type(e).__name__)
 
-    def _slice(self, sink: dict, n: int) -> dict:
+    def _slice(self, sink: dict, n: int, taint: bool = True) -> dict:
         # _warm() boots the JVM (pyghidra.start) — must run BEFORE importing ghidra.* packages
         w = _warm(self.path)
         if w is None or sink.get("function") is None or sink.get("site") is None:
@@ -105,12 +105,17 @@ class GhidraPcodeSlicer:
         if const:
             tainted = "untainted"
             conf = "high"
+        elif taint:
+            tainted = _taint(argvn, prog, PcodeOp, set(), 0)   # the one deep/expensive pass
+            conf = "med"
         else:
-            tainted = _taint(argvn, prog, PcodeOp, set(), 0)
+            # light (structural) slice: the cheap facts (size_arith / dest / value) WITHOUT the
+            # backward-taint recursion — so every size-bearing sink can be examined, not just top-K.
+            tainted = "undetermined"
             conf = "med"
         guarded = _guarded(argvn, hf, PcodeOp, site)
         res = {"const": const, "value": val, "origin": origin, "tainted": tainted,
-               "guarded": guarded,
+               "guarded": guarded, "t2_resolved": True,
                "method": "pcode_slice", "confidence": conf, "bias": "under_approx"}
         res.update(_size_arith_fact(sink, argvn, PcodeOp))
         res.update(self._dest_fact(sink, callop, hf, PcodeOp, site, const, val))

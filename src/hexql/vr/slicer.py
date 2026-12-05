@@ -29,7 +29,7 @@ def _seed(sink: dict, n: int) -> int:
 class Slicer(Protocol):
     method: str
 
-    def slice_arg(self, sink: dict, n: int) -> dict: ...
+    def slice_arg(self, sink: dict, n: int, taint: bool = True) -> dict: ...
 
 
 class MockSlicer:
@@ -37,7 +37,7 @@ class MockSlicer:
 
     method = "pcode_slice"
 
-    def slice_arg(self, sink: dict, n: int) -> dict:
+    def slice_arg(self, sink: dict, n: int, taint: bool = True) -> dict:
         s = _seed(sink, n)
         const = (s % 3 == 0)
         origin = "const" if const else _ORIGINS[s % len(_ORIGINS)]
@@ -48,6 +48,7 @@ class MockSlicer:
             # a constant is provably untainted; otherwise a local slice can't say
             "tainted": "untainted" if const else "undetermined",
             "guarded": False,
+            "t2_resolved": True,
             "method": self.method,
             "confidence": "high" if const else "low",
             "bias": "under_approx",
@@ -62,8 +63,8 @@ class MockTaintVex:
     def __init__(self):
         self._base = MockSlicer()
 
-    def slice_arg(self, sink: dict, n: int) -> dict:
-        r = dict(self._base.slice_arg(sink, n))
+    def slice_arg(self, sink: dict, n: int, taint: bool = True) -> dict:
+        r = dict(self._base.slice_arg(sink, n, taint))
         if r["tainted"] == "undetermined":
             # escalation resolves it: tainted iff the sink is reachable from a source
             r["tainted"] = "tainted" if sink.get("source_reachable") else "untainted"

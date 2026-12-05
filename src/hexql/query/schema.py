@@ -121,6 +121,7 @@ ENTITIES: dict[str, Entity] = {
         # lifetime primitive (§6.8): use-after-free / double-free on MEM_FREE sinks
         "freed_origin": Scalar("enum"), "use_after_free": Scalar("bool"),
         "double_free": Scalar("bool"),
+        "t2_resolved": Scalar("bool"),   # honesty: did a T2 slice actually examine this sink
         "reviewed": Scalar("bool"), "cleared": Scalar("bool"),   # §9e (annotation-derived)
     }, {
         "function": Relation("function", collection=False),

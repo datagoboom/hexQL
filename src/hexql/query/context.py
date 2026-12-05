@@ -28,7 +28,7 @@ _HANDLER_NAME = re.compile(
 # T2 slice fields that fold onto a sink row (dest-buffer, length-bound, int-overflow primitives)
 _T2_SINK_FIELDS = ("dest_kind", "dest_size", "stack_oob_risk", "len_bound",
                    "size_arith", "int_overflow_risk",
-                   "freed_origin", "use_after_free", "double_free")
+                   "freed_origin", "use_after_free", "double_free", "t2_resolved")
 
 
 def _fold_t2_facts(sk: dict, sl: dict) -> None:
@@ -316,22 +316,53 @@ class Context:
             dkey = f"{sink.get('site')}:{n}:{provider}"
             sl = self._t2_disk.get(dkey)
             if sl is None:
-                slicer = self._slicers.get(provider)
-                if slicer is None:
-                    import os
-                    from hexql.vr.slicer import get_slicer
-                    summary = self._store.summary(self.sha256)
-                    path = summary.path if summary else None
-                    adapter = os.environ.get("HEXQL_ADAPTER", "mock").lower()
-                    binrows = self._rows.get("binary") or [{}]
-                    baddr = binrows[0].get("baddr", 0) or 0
-                    slicer = get_slicer(provider, path, adapter, baddr)
-                    self._slicers[provider] = slicer
-                sl = slicer.slice_arg(sink, n)
+                sl = self._get_slicer(provider).slice_arg(sink, n)
                 self._t2_disk[dkey] = sl
                 self._store.write_t2(self.sha256, self._t2_disk)   # write-through
             self._arg_cache[key] = sl
         return sl.get(field)
+
+    def _get_slicer(self, provider: str):
+        slicer = self._slicers.get(provider)
+        if slicer is None:
+            import os
+            from hexql.vr.slicer import get_slicer
+            summary = self._store.summary(self.sha256)
+            path = summary.path if summary else None
+            adapter = os.environ.get("HEXQL_ADAPTER", "mock").lower()
+            binrows = self._rows.get("binary") or [{}]
+            baddr = binrows[0].get("baddr", 0) or 0
+            slicer = get_slicer(provider, path, adapter, baddr)
+            self._slicers[provider] = slicer
+        return slicer
+
+    def resolve_struct_facts(self, provider: str | None = None) -> int:
+        """Honest T2 coverage for the WHOLE size-bearing sink set (DESIGN §6.6/§6.7). The taint
+        top-K (rank_with_taint) slices only the highest-scored sinks, so on a large binary most
+        MEM_ALLOC/MEM_COPY sinks never get their integer-overflow / dest-buffer facts computed —
+        and a default then reads as a determination. This runs the LIGHT (no-taint) slice over
+        every size-bearing sink not already resolved, so `size_arith`/`int_overflow_risk`/
+        `dest_kind` are populated (or honestly `t2_resolved:false`) across the whole set, cheaply
+        (the deep backward-taint pass is skipped; per-function decompile is memoized). Returns how
+        many additional sinks it examined."""
+        provider = provider or self._RANK_PROVIDER
+        done = 0
+        for sk in self._rows.get("sink", []):
+            if sk.get("t2_resolved") or sk.get("category") not in ("MEM_ALLOC", "MEM_COPY"):
+                continue
+            if sk.get("subtype") != "size" or sk.get("function") is None:
+                continue
+            n = sk.get("arg_of_interest") or 1
+            try:
+                sl = self._get_slicer(provider).slice_arg(sk, n, taint=False)
+            except Exception:
+                continue
+            if sl.get("t2_resolved"):
+                _fold_t2_facts(sk, sl)
+                from hexql.vr.ranking import score_sink
+                sk["score"] = score_sink(sk, self._func_by_addr.get(sk.get("function")))
+                done += 1
+        return done
 
     def rank_with_taint(self, topn: int | None = None, provider: str | None = None) -> int:
         """T2 taint-assist ranking (§T*): escalate the top-N structurally-ranked sinks via a

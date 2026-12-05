@@ -244,6 +244,9 @@ def enrich(rows: dict[str, list[dict]], binary: dict) -> dict[str, Any]:
                     "len_bound": "unknown", "size_arith": None, "int_overflow_risk": False,
                     # lifetime primitive (MEM_FREE): use-after-free / double-free candidates
                     "freed_origin": "unknown", "use_after_free": False, "double_free": False,
+                    # honesty: did a T2 slice actually examine this sink? false = the fields above
+                    # are untouched DEFAULTS, not determinations (escalate only slices a subset).
+                    "t2_resolved": False,
                 })
 
         if name in SOURCES:

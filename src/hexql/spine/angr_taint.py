@@ -156,7 +156,9 @@ class AngrTaintVex:
         self.path = binary_path
         self.ghidra_base = ghidra_base
 
-    def slice_arg(self, sink: dict, n: int) -> dict:
+    def slice_arg(self, sink: dict, n: int, taint: bool = True) -> dict:
+        # taint_vex IS the taint provider; the light flag is accepted for interface parity and
+        # does not change behaviour (its whole purpose is the interprocedural taint resolve).
         try:
             return self._run(sink, n)
         except Exception as e:
