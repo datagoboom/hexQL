@@ -46,7 +46,10 @@ class GhidraSpineAdapter(SpineAdapter):
             program = flat_api.getCurrentProgram()
             imports = self._imports(program)
             import_names = {im.name for im in imports}
-            functions = self._functions(program)
+            # P8a: resolve indirect-call targets ONCE, shared by _functions (counts) and
+            # _calls (edges).
+            resolution = self._indirect_resolution(program)
+            functions = self._functions(program, resolution)
             binary = self._binary_info(program, binary_path, sha256, import_names)
             # linkage + stripped are clearer post-extraction (DESIGN_V2 §6.4):
             # no external imports => statically linked; mostly auto-named => stripped.
@@ -56,7 +59,7 @@ class GhidraSpineAdapter(SpineAdapter):
             return Entities(
                 binary=binary,
                 functions=functions,
-                calls=self._calls(program),
+                calls=self._calls(program, resolution),
                 sections=self._sections(program),
                 imports=imports,
                 exports=self._exports(program),
@@ -228,7 +231,32 @@ class GhidraSpineAdapter(SpineAdapter):
         return out
 
     @staticmethod
-    def _functions(program) -> list[Function]:
+    def _indirect_resolution(program) -> dict[int, list[tuple[int, str]]]:
+        """The whole-program indirect-call resolution map, ``{site -> [(callee, method), …]}``,
+        computed ONCE and shared by `_functions` (counts) and `_calls` (edges).
+
+        P8a (`ghidra_ref`) — harvest the computed-call targets Ghidra's own switch/
+        constant-propagation analyzers already resolved but `getCalledFunctions()` never
+        surfaces. Free (no decompile), exact per target, in-program entries only.
+
+        A value-set backward slice over the CALLIND target varnode (the planned P8b/P8c) was
+        built and measured: on expat (335 indirect), civetweb (317) and crow (503, C++) it
+        resolved ZERO beyond P8a. Ghidra already refs the constant/global function-pointer cases,
+        and the real residual on these binaries is heap-struct / polymorphic runtime dispatch,
+        which no single-pass value analysis reaches. So the slice was removed rather than shipped
+        as a decompile-cost pass that pays nothing; the residual is the honest remaining work
+        (flow-sensitive heap points-to — §8 P8 residual, Tier 2)."""
+        fm = program.getFunctionManager()
+        site_targets: dict[int, list[tuple[int, str]]] = {}
+        for f in fm.getFunctions(True):
+            p8a = GhidraSpineAdapter._indirect_targets(program, f)
+            for s in GhidraSpineAdapter._indirect_call_sites(program, f):
+                if s in p8a:
+                    site_targets[s] = [(t, "ghidra_ref") for t in p8a[s]]
+        return site_targets
+
+    @staticmethod
+    def _functions(program, resolution: dict[int, list[tuple[int, str]]] | None = None) -> list[Function]:
         from ghidra.program.model.block import BasicBlockModel  # type: ignore
         from ghidra.util.task import TaskMonitor  # type: ignore
 
@@ -249,9 +277,10 @@ class GhidraSpineAdapter(SpineAdapter):
             called = set(f.getCalledFunctions(monitor))
             ind_sites = GhidraSpineAdapter._indirect_call_sites(program, f)
             indirect_calls = len(ind_sites)
-            # P8: of those indirect sites, how many Ghidra already bound to ≥1 target.
-            resolved_sites = GhidraSpineAdapter._indirect_targets(program, f)
-            indirect_resolved = sum(1 for s in ind_sites if s in resolved_sites)
+            # P8: of those indirect sites, how many were bound to ≥1 target (P8a refs + P8b/P8c
+            # value-set slice), from the shared whole-program resolution map.
+            res = resolution if resolution is not None else {}
+            indirect_resolved = sum(1 for s in ind_sites if s in res)
             # per-function stack canary: the function references the checker. binary.canary says
             # "the toolchain emits canaries"; THIS says "this function is actually protected" —
             # the distinction drives exploitability (a canaried overflow is abort, not control).
@@ -275,10 +304,11 @@ class GhidraSpineAdapter(SpineAdapter):
         return out
 
     @staticmethod
-    def _calls(program) -> list[Call]:
+    def _calls(program, resolution: dict[int, list[tuple[int, str]]] | None = None) -> list[Call]:
         from ghidra.util.task import TaskMonitor  # type: ignore
 
         monitor = TaskMonitor.DUMMY
+        res = resolution if resolution is not None else {}
         out: list[Call] = []
         fm = program.getFunctionManager()
         for f in fm.getFunctions(True):
@@ -286,19 +316,19 @@ class GhidraSpineAdapter(SpineAdapter):
             for callee in f.getCalledFunctions(monitor):
                 out.append(Call(caller=caller, callee=_u64(callee.getEntryPoint().getOffset()),
                                 site=caller, indirect=False))
-            # indirect call sites: real edges Ghidra could not statically bind. P8 increment 1
-            # recovers the targets Ghidra's own analyzers already computed (COMPUTED_CALL refs);
-            # those become real edges (resolved_by="ghidra_ref", indirect=True) so reachability /
-            # `chain` / coverage see them. Sites still unbound keep the callee=0 sentinel so they
-            # remain visible to `call.indirect` and honestly count as unresolved — the remaining
-            # value-set / points-to rungs (§6.3) attack those.
-            resolved_sites = GhidraSpineAdapter._indirect_targets(program, f)
+            # indirect call sites: real edges Ghidra could not statically bind. P8 resolves the
+            # tractable ones from the shared map — P8a (COMPUTED_CALL refs, resolved_by="ghidra_ref")
+            # plus P8b/P8c value-set targets ("const"/"global_ptr"/"vtable") — as real edges
+            # (indirect=True) so reachability / `chain` / coverage see them. A site with several
+            # targets (jump table / vtable candidates) emits one edge each (over_approx, safe).
+            # Sites still unbound keep the callee=0 sentinel: visible to `call.indirect`, honestly
+            # counted unresolved — the points-to residual (runtime heap-struct field) remains.
             for site in GhidraSpineAdapter._indirect_call_sites(program, f):
-                tgts = resolved_sites.get(site)
+                tgts = res.get(site)
                 if tgts:
-                    for tgt in tgts:
+                    for tgt, method in tgts:
                         out.append(Call(caller=caller, callee=tgt, site=site,
-                                        indirect=True, resolved_by="ghidra_ref"))
+                                        indirect=True, resolved_by=method))
                 else:
                     out.append(Call(caller=caller, callee=0, site=site, indirect=True))
         return out

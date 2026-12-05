@@ -417,7 +417,7 @@ from **0 → 663 sinks** (91% of the symboled ground truth).
 
 ## 8. Roadmap
 
-Legend: ✅ done · ⬜ planned · ⏸ parked. Re-prioritized for the mission profile: **stripped real-world
+Legend: ✅ done · ⬜ planned · ⏸ parked · ❌ built & measured, removed (didn't pay). Re-prioritized for the mission profile: **stripped real-world
 binaries, n-day / patch analysis, PE/Windows**.
 
 **Done**
@@ -443,20 +443,32 @@ binaries, n-day / patch analysis, PE/Windows**.
   version (`binary.version` from VS_FIXEDFILEINFO). Imports come via the Ghidra loader (IAT); pure-ordinal
   import naming is the remaining gap.
 - 🔶 **P8 Indirect-call resolution.** Resolve P1's unresolved indirect edges, complete the call graph,
-  earn binaries back toward `full` coverage. Honest increments, precise rungs first:
+  earn binaries back toward `full` coverage.
   - ✅ **P8a reference harvest (exact).** Ghidra's switch/const-propagation analyzers already compute
     many computed-call targets but never surface them (`getCalledFunctions()` returns only static
-    bindings). The adapter now harvests `COMPUTED_CALL` references at every indirect site → real
+    bindings). The adapter harvests `COMPUTED_CALL` references at every indirect site → real
     call-graph edges (`call.resolved_by:"ghidra_ref"`, `indirect:true`), feeding reachability / `chain`
     and `coverage.indirect_resolved` (per-function `function.indirect_resolved`). No emulation; a
-    resolved target is one Ghidra computed, so each edge is exact; a multi-target site over-approximates
-    (safe direction). Sites with no computed ref keep the `callee=0` sentinel — honestly unresolved.
-  - ⬜ **P8b value-set target slice.** Backward-slice the `CALLIND` target varnode (reuse `_classify`):
-    resolve constant/global function pointers and constant-offset v-table slots that §P8a's refs miss.
-  - ⬜ **P8c runtime struct-field / virtual dispatch.** The hard residual — targets set at runtime in a
-    heap struct field (Expat's mem-suite `malloc_fcn`/`free_fcn`) or a C++ v-table reached through a
-    heap object. Needs interprocedural points-to (VSA; BPA-X). *Hard; Tier 2.* This is the blind spot
-    the Expat hunt hit (335 indirect calls, 16 sinks) — finders had to read, not query.
+    resolved target is one Ghidra computed (in-program entry only; EXTERNAL/PLT stubs excluded), so
+    each edge is exact; a multi-target site over-approximates (safe). Sites with no computed ref keep
+    the `callee=0` sentinel — honestly unresolved. *Measured: expat 3/335, crow 7/503 sites bound.*
+  - ❌ **P8b/P8c value-set slice (built, measured, removed).** A backward constant-fold + memory-read
+    slice over the `CALLIND` target varnode (immediate / `*[const]` global function pointer /
+    `*[*[const]+const]` constant-addressed vtable) was implemented and run on expat, civetweb and
+    crow. It resolved **zero** sites beyond P8a on all three. Reason, now understood: Ghidra's own
+    constant propagation *already* resolves exactly those constant/global cases and emits them as the
+    refs P8a harvests for free; the slice can only win where Ghidra's propagation fails yet a trivial
+    const chain exists (near-empty in practice), and its vtable rung needs a *constant-addressed*
+    object (rare — most are heap/stack). Shipping a per-function decompile pass (minutes on C++) for
+    no gain fails the build-vs-borrow discipline (§3.1), so it was removed, not kept as dead/gated
+    code. The capability is recoverable from git if a counter-example binary ever appears.
+  - ⬜ **P8 residual — flow-sensitive heap points-to.** The real remaining blindness, and the actual
+    dominant pattern on these binaries: a function pointer in a *heap* struct field set at runtime
+    (Expat's mem-suite `malloc_fcn`/`free_fcn`, sourced from a caller parameter; civetweb/GoAhead
+    handler tables) or a polymorphic C++ vtable through a heap object. The call base is a runtime
+    value, so no constant fold exists; proving the field's value needs interprocedural, flow-sensitive
+    points-to (VSA; BPA-X). *Hard; Tier 2.* This is exactly the Expat-hunt blind spot (335 indirect,
+    16 sinks) — and it stays honest: unresolved, counted, never guessed.
 - ⬜ **P9 Block/dominator-level `avoiding`.** Today `avoiding` walls off whole functions, so a guard and a
   sink co-resident in one function can't be told apart — hexQL honestly surfaces that as `guard_coresident`
   (domination undetermined) rather than crediting it. The resolution is a per-function CFG with basic-block

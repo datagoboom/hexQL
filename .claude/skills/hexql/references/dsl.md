@@ -80,11 +80,14 @@ set for `avoiding`, over_approx). Relations: `callees callers blocks vars sinks 
 annotations`.
 
 **call** — `caller callee site indirect resolved_by` (`indirect`=true for computed calls —
-`call rax`, vtable dispatch). P8a: a computed call Ghidra already resolved is emitted as a real
-edge with `resolved_by:"ghidra_ref"` and a bound `callee` (indirect stays true) — it feeds
-reachability/`chain`. A still-unresolved site keeps `callee`=0 with empty `resolved_by`: a missing
-edge, honestly so. Query bound indirect edges with `call.resolved_by:ghidra_ref`; the blind
-remainder is `call.indirect:true call.callee:0`.
+`call rax`, vtable dispatch). P8a resolves the tractable ones to real edges with a bound `callee`
+(indirect stays true) and `resolved_by:"ghidra_ref"` — a computed-call target Ghidra already
+determined, exact by construction (in-program entry only; PLT/import stubs excluded). A site with
+several targets (jump table) emits one edge each (over_approx). A still-unresolved site keeps
+`callee`=0 with empty `resolved_by` — a missing edge, honestly so (the runtime heap-struct-field /
+polymorphic-heap dispatch residual, which needs flow-sensitive points-to, not yet built). Query
+bound indirect edges with `call.resolved_by:ghidra_ref`; the blind remainder is
+`call.indirect:true call.callee:0`.
 **section** — `name perms size vsize entropy is_code is_rwx`.
 **import** — `name addr lib ordinal dangerous callsites` (`dangerous`/`callsites` computed).
 **export** — `name addr`.
