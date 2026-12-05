@@ -57,7 +57,7 @@ def run_chain(ctx: Context, starts: set[int], targets: set[int],
     paths = k_shortest(ctx, starts, targets, maxhops, k, avoid)
     nodes = lambda p: [{"addr": a, "name": ctx.func_label(a)} for a in p]
     witness = nodes(paths[0]) if paths else []
-    return {
+    out: dict[str, Any] = {
         "type": "path",
         "exists": bool(paths),
         "hops": (len(paths[0]) - 1) if paths else None,
@@ -67,3 +67,25 @@ def run_chain(ctx: Context, starts: set[int], targets: set[int],
         "avoided": len(avoid),
         "coverage": getattr(ctx, "coverage", {}),
     }
+    # Intra-function domination gap. `avoid` walls whole FUNCTIONS, so a sink-function that also
+    # CONTAINS an avoided guard is walled off and silently credited as guarded — but at call-graph
+    # granularity we cannot prove the guard *dominates* the sink (it may guard a different path in
+    # that function). Rather than hide those reaches (a false "clean"), surface them: paths that
+    # reach a guard-co-resident target crossing no OTHER guard. `exists`/`paths` stay strictly the
+    # provably-unguarded set; `guard_coresident` is the undetermined remainder to confirm by
+    # reading. A true block/dominator-level `avoiding` is the roadmap resolution.
+    coresident = set(targets) & set(avoid)
+    if coresident:
+        undet = k_shortest(ctx, starts, coresident, maxhops, k, frozenset(avoid - coresident))
+        undet = [p for p in undet if p[-1] in coresident]
+        if undet:
+            out["guard_coresident"] = {
+                "note": "an avoided guard shares the sink's function; domination is undetermined "
+                        "at function granularity — read the function to confirm the guard "
+                        "dominates the sink's basic block.",
+                "functions": sorted(coresident),
+                "witness": nodes(undet[0]),
+                "paths": [nodes(p) for p in undet],
+                "count": len(undet),
+            }
+    return out

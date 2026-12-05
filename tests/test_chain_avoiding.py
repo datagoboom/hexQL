@@ -96,3 +96,42 @@ def test_handler_wide_query(store_paths):
                        "avoiding (guard.kind:authz)")
     assert r["exists"] is True
     assert r["witness"][0]["name"] == "handle_b"  # the surviving (unguarded) entry
+
+
+@pytest.fixture
+def store_coresident(tmp_path):
+    # self_guarded CONTAINS both the authz guard call and the execve sink — the intra-function
+    # domination case the function-granular `avoiding` cannot resolve.
+    binp = tmp_path / "c.bin"
+    binp.write_bytes(b"\x7fELF" + b"\x00" * 4096)
+    sha = sha256_file(str(binp))
+    ents = MockSpineAdapter().analyze(str(binp), sha)
+    HC, SC, CP = 0x420000, 0x421000, 0x422000
+    ents.functions += [_fn(HC, "handle_c"), _fn(SC, "self_guarded"), _fn(CP, "check_permission")]
+    execve = 0x402000 + 0x200
+    ents.imports.append(Import("execve", addr=execve, lib="libc.so.6"))
+    ents.calls += [
+        Call(HC, SC, site=HC + 0x10, indirect=False),
+        Call(SC, CP, site=SC + 0x20, indirect=False),   # guard call lives INSIDE the sink function
+    ]
+    ents.xrefs += [
+        Xref(SC + 0x20, CP, "call"),        # guard: self_guarded -> check_permission (authz)
+        Xref(SC + 0x10, execve, "call"),    # sink:  self_guarded -> execve
+    ]
+    store = FactStore(str(tmp_path / "store"))
+    store.write(ents)
+    return store, sha
+
+
+def test_guard_coresident_is_surfaced_not_hidden(store_coresident):
+    # Avoiding authz must NOT silently report "no path" when the guard sits in the sink's own
+    # function — it cannot prove the guard dominates the sink, so it surfaces the reach as
+    # undetermined rather than falsely crediting it as guarded.
+    r = q(store_coresident, "chain (function.name:handle_c) -> (sink.api:execve) "
+                            "avoiding (guard.kind:authz)")
+    assert r["exists"] is False                       # no PROVABLY-unguarded path
+    assert r["count"] == 0
+    assert "guard_coresident" in r                    # ...but the reach is surfaced, not hidden
+    gc = r["guard_coresident"]
+    assert gc["count"] >= 1
+    assert gc["witness"][-1]["name"] == "self_guarded"

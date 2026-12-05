@@ -189,6 +189,10 @@ class GhidraSpineAdapter(SpineAdapter):
                     dests.next(); edges += 1
             called = set(f.getCalledFunctions(monitor))
             indirect_calls = len(GhidraSpineAdapter._indirect_call_sites(program, f))
+            # per-function stack canary: the function references the checker. binary.canary says
+            # "the toolchain emits canaries"; THIS says "this function is actually protected" —
+            # the distinction drives exploitability (a canaried overflow is abort, not control).
+            canary = any("__stack_chk" in (cf.getName() or "") for cf in called)
             out.append(Function(
                 addr=entry, name=f.getName(),
                 size=int(f.getBody().getNumAddresses()),
@@ -200,8 +204,9 @@ class GhidraSpineAdapter(SpineAdapter):
                 indirect_calls=indirect_calls,
                 variadic=bool(f.hasVarArgs()),
                 recursive=f in called,
+                canary=canary,
                 is_entry=bool(f.getName() in ("main", "_start", "entry")),
-                # maxbuf / has_loop / canary: later refinement
+                # maxbuf / has_loop: later refinement
             ))
         return out
 
