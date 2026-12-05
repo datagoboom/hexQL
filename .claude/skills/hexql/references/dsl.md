@@ -70,14 +70,21 @@ signed cfg version entropy has_overlay baddr`. Relation: `sink_coverage`. On PE,
 (e.g. `1.1.4.0`); these come from the PE header, not the ELF-centric fields.
 
 **function** — `name addr size nargs nlocals nblocks edges complexity stackframe maxbuf
-indirect_calls variadic recursive has_loop canary is_entry reachable entry_distance is_handler`.
+indirect_calls indirect_resolved variadic recursive has_loop canary is_entry reachable entry_distance is_handler`.
+`indirect_calls` = computed-call sites in the function; `indirect_resolved` = how many of them
+now have ≥1 bound target (P8). `indirect_calls − indirect_resolved` is this function's residual
+call-graph blindness.
 `reachable`/`entry_distance` are computed from the call graph (reachable from entry ∪ exports
 ∪ roots). `is_handler` = exported ∪ name-matched handler/callback (the attack-surface entry
 set for `avoiding`, over_approx). Relations: `callees callers blocks vars sinks sources guards
 annotations`.
 
-**call** — `caller callee site indirect` (`indirect`=true for computed calls — `call rax`,
-vtable dispatch; their `callee` is unresolved/0, so they are missing call-graph edges).
+**call** — `caller callee site indirect resolved_by` (`indirect`=true for computed calls —
+`call rax`, vtable dispatch). P8a: a computed call Ghidra already resolved is emitted as a real
+edge with `resolved_by:"ghidra_ref"` and a bound `callee` (indirect stays true) — it feeds
+reachability/`chain`. A still-unresolved site keeps `callee`=0 with empty `resolved_by`: a missing
+edge, honestly so. Query bound indirect edges with `call.resolved_by:ghidra_ref`; the blind
+remainder is `call.indirect:true call.callee:0`.
 **section** — `name perms size vsize entropy is_code is_rwx`.
 **import** — `name addr lib ordinal dangerous callsites` (`dangerous`/`callsites` computed).
 **export** — `name addr`.
@@ -157,7 +164,10 @@ coverage metric `reviewed` (fraction) / `reviewed_sinks` / `sink_total`. **`low`
 inventory is unreliable (stripped/static/packed) — not that the binary is clean.** `overall`
 is capped at `partial` whenever `indirect_total > indirect_resolved` — unresolved indirect
 calls are *missing call-graph edges*, so `reachable` under-approximates (a false "not reachable").
-Most real binaries read `partial` until indirect-call resolution lands; `reasons` lists why.
+P8a raises `indirect_resolved` by binding the computed calls Ghidra already resolved
+(`call.resolved_by:ghidra_ref`); the gap `indirect_total − indirect_resolved` is the honest
+remaining blindness. Most real binaries still read `partial` until deeper resolution lands
+(heap struct-field / vtable dispatch); `reasons` lists why.
 
 ## Secrets & sensitive data
 

@@ -307,7 +307,8 @@ def _coverage(binary: dict, funcs: list[dict]) -> dict:
     recovered = sum(1 for f in funcs if f.get("name_recovered"))
     signatures = f"transferred ({recovered})" if recovered else "none"
     indirect_total = sum(int(f.get("indirect_calls") or 0) for f in funcs)
-    indirect_resolved = 0
+    # P8: indirect sites bound to ≥1 target (Ghidra computed-call refs today; value-set next).
+    indirect_resolved = sum(int(f.get("indirect_resolved") or 0) for f in funcs)
     packed = entropy > 7.2
 
     # Symbols honesty from the actual function naming, not just the adapter's `stripped` flag.

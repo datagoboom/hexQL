@@ -51,6 +51,7 @@ ENTITIES: dict[str, Entity] = {
         "nargs": Scalar("int"), "nlocals": Scalar("int"), "nblocks": Scalar("int"),
         "edges": Scalar("int"), "complexity": Scalar("int"), "stackframe": Scalar("int"),
         "maxbuf": Scalar("int"), "indirect_calls": Scalar("int"),
+        "indirect_resolved": Scalar("int"),
         "variadic": Scalar("bool", col="is_variadic"), "recursive": Scalar("bool"),
         "has_loop": Scalar("bool"),
         "canary": Scalar("bool"), "is_entry": Scalar("bool"),
@@ -65,7 +66,7 @@ ENTITIES: dict[str, Entity] = {
     }),
     "call": Entity("call", "callee", "calls", {
         "caller": Scalar("int"), "callee": Scalar("int"), "site": Scalar("int"),
-        "indirect": Scalar("bool"),
+        "indirect": Scalar("bool"), "resolved_by": Scalar("str"),
     }),
     "section": Entity("section", "name", "sections", {
         "name": Scalar("str"), "perms": Scalar("enum"), "size": Scalar("int"),

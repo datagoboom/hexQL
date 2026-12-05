@@ -62,6 +62,7 @@ class Function:
     stackframe: int = 0     # frame size in bytes
     maxbuf: int = 0         # largest local buffer (bytes)
     indirect_calls: int = 0
+    indirect_resolved: int = 0   # of those sites, how many now have ≥1 bound target (P8)
     variadic: bool = False
     recursive: bool = False
     has_loop: bool = False
@@ -74,9 +75,16 @@ class Call:
     """A call-graph edge (§4.4 `call`). The backbone of traversal + `chain`."""
 
     caller: int             # entry addr of the calling function
-    callee: int             # entry addr of the called function
+    callee: int             # entry addr of the called function (0 = unresolved indirect)
     site: int               # address of the call instruction
     indirect: bool = False
+    # P8 indirect-call resolution. "" = a direct edge (or an unresolved indirect, callee=0);
+    # otherwise the method that bound this indirect edge to its target ("ghidra_ref" = a
+    # computed-call reference Ghidra's switch/const-propagation analyzer already resolved).
+    # An indirect site may resolve to MORE THAN ONE target: one Call row per target, all
+    # indirect=True — reachability over-approximates (bias:over_approx), which is the safe
+    # direction. A still-unresolved site keeps its single callee=0 sentinel row.
+    resolved_by: str = ""
 
 
 @dataclass(frozen=True)

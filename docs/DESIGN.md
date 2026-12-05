@@ -1,6 +1,6 @@
 # hexQL — a query language for binaries
 
-**Status:** living design + roadmap · **Updated:** 2026-12-04 · **Backend:** Ghidra headless (PyGhidra)
+**Status:** living design + roadmap · **Updated:** 2026-12-05 · **Backend:** Ghidra headless (PyGhidra)
 single spine; angr/VEX on-demand T2 escalation · **Mission:** vulnerability research (VR) on real
 binaries — stripped, PE/Windows, and across version lineages (n-day).
 
@@ -196,9 +196,9 @@ at `src/hexql/query/grammar.lark`; all examples here parse against it.
 | `import` | T0 | `**name**` lib ordinal dangerous callsites | — |
 | `export`/`symbol` | T0 | `**name**` addr type binding demangled | — |
 | `string` | T0/T1 | `**value**` len encoding section **class** (incl. `secret`/`high_entropy`/url/path/fmt/cmd) **entropy** **secret_kind** | — |
-| `function` | T1 | `**name**` addr size nargs nlocals nblocks edges complexity stackframe maxbuf **indirect_calls** variadic recursive has_loop canary is_entry reachable entry_distance **is_handler** | `callers callees blocks vars sinks sources guards annotations` |
+| `function` | T1 | `**name**` addr size nargs nlocals nblocks edges complexity stackframe maxbuf **indirect_calls** indirect_resolved variadic recursive has_loop canary is_entry reachable entry_distance **is_handler** | `callers callees blocks vars sinks sources guards annotations` |
 | `block` | T1 | `**addr**` size ninsn in_loop is_loop_header | `succ pred dominates` |
-| `call` | T1 | `**callee**` caller site **indirect** | — |
+| `call` | T1 | `**callee**` caller site **indirect** resolved_by | — |
 | `var` | T1 | `**name**` kind type size is_array is_buffer is_ptr | — |
 | `source` | T1 | `**category**` api site function reachable | `function` |
 | `sink` | T1 | `**category**` api subtype site function method confidence bias reachable tainted unbounded arg_of_interest source_reachable score barriers has_barrier via_wrapper · ⚡ dest_kind dest_size stack_oob_risk len_bound size_arith int_overflow_risk freed_origin use_after_free double_free · reviewed cleared | `function arg[N] annotations` |
@@ -279,9 +279,11 @@ string scanner gives you.
 ambiguous between "clean" and "couldn't see". It degrades predictably (packed → `low`; stripped + no
 signatures → `partial/low`) and is queryable. **`overall:full` requires `indirect_total ==
 indirect_resolved`** — an unresolved indirect call is a missing call-graph edge, so reachability
-under-approximates (the dangerous "false not-reachable"); until indirect resolution (VSA, §8) lands,
-most real binaries honestly read `partial`. Indirect call sites are now surfaced (computed-call scan →
-`function.indirect_calls`, `call.indirect`), the prerequisite for that resolution.
+under-approximates (the dangerous "false not-reachable"); until indirect resolution fully lands, most
+real binaries honestly read `partial`. Indirect sites are surfaced (computed-call scan →
+`function.indirect_calls`, `call.indirect`); **P8a (§8) now binds the subset Ghidra already computed**
+(`call.resolved_by:"ghidra_ref"` → real edges; `coverage.indirect_resolved`, `function.indirect_resolved`),
+so `indirect_total − indirect_resolved` is the honest remaining blindness that P8b/P8c attack.
 
 ### 5.4 Read-back
 
@@ -440,8 +442,21 @@ binaries, n-day / patch analysis, PE/Windows**.
   + `coverage.strings_by_encoding`; PE-native facts: DEP/ASLR (`nx`/`pic`), CFG, Authenticode (`signed`),
   version (`binary.version` from VS_FIXEDFILEINFO). Imports come via the Ghidra loader (IAT); pure-ordinal
   import naming is the remaining gap.
-- ⬜ **P8 Indirect-call resolution.** VSA/points-to behind the `SpineAdapter` — resolve P1's unresolved
-  edges, complete the call graph (C++/COM v-tables), earn binaries back to `full` coverage. *Hard; Tier 2.*
+- 🔶 **P8 Indirect-call resolution.** Resolve P1's unresolved indirect edges, complete the call graph,
+  earn binaries back toward `full` coverage. Honest increments, precise rungs first:
+  - ✅ **P8a reference harvest (exact).** Ghidra's switch/const-propagation analyzers already compute
+    many computed-call targets but never surface them (`getCalledFunctions()` returns only static
+    bindings). The adapter now harvests `COMPUTED_CALL` references at every indirect site → real
+    call-graph edges (`call.resolved_by:"ghidra_ref"`, `indirect:true`), feeding reachability / `chain`
+    and `coverage.indirect_resolved` (per-function `function.indirect_resolved`). No emulation; a
+    resolved target is one Ghidra computed, so each edge is exact; a multi-target site over-approximates
+    (safe direction). Sites with no computed ref keep the `callee=0` sentinel — honestly unresolved.
+  - ⬜ **P8b value-set target slice.** Backward-slice the `CALLIND` target varnode (reuse `_classify`):
+    resolve constant/global function pointers and constant-offset v-table slots that §P8a's refs miss.
+  - ⬜ **P8c runtime struct-field / virtual dispatch.** The hard residual — targets set at runtime in a
+    heap struct field (Expat's mem-suite `malloc_fcn`/`free_fcn`) or a C++ v-table reached through a
+    heap object. Needs interprocedural points-to (VSA; BPA-X). *Hard; Tier 2.* This is the blind spot
+    the Expat hunt hit (335 indirect calls, 16 sinks) — finders had to read, not query.
 - ⬜ **P9 Block/dominator-level `avoiding`.** Today `avoiding` walls off whole functions, so a guard and a
   sink co-resident in one function can't be told apart — hexQL honestly surfaces that as `guard_coresident`
   (domination undetermined) rather than crediting it. The resolution is a per-function CFG with basic-block

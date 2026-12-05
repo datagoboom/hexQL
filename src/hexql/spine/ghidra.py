@@ -169,6 +169,65 @@ class GhidraSpineAdapter(SpineAdapter):
         return sites
 
     @staticmethod
+    def _indirect_targets(program, func) -> dict[int, list[int]]:
+        """P8 increment 1 — harvest the indirect-call targets Ghidra ALREADY computed.
+
+        An indirect (computed) call is invisible to ``getCalledFunctions()``, which returns
+        only statically-bound callees. But Ghidra's switch-table and constant-propagation
+        analyzers frequently *do* resolve a computed call's target and record it as a
+        COMPUTED_CALL reference on the instruction — the edge exists, it just never surfaced.
+        Reading ``getReferencesFrom()`` recovers those targets with no new analysis and no
+        emulation: a resolved target is one Ghidra computed, so the edge is exact per target.
+        A site with no such reference stays unresolved (honest missing edge). Returns
+        ``{call_site_addr -> [target_entry_addr, ...]}`` for sites with ≥1 bound target; a
+        site resolving to several targets (a jump table) yields several entries.
+        """
+        from ghidra.program.model.symbol import RefType  # type: ignore
+
+        listing = program.getListing()
+        fm = program.getFunctionManager()
+        out: dict[int, list[int]] = {}
+        insns = listing.getInstructions(func.getBody(), True)
+        while insns.hasNext():
+            insn = insns.next()
+            ft = insn.getFlowType()
+            if ft is None or not (ft.isCall() and ft.isComputed()):
+                continue
+            site = _u64(insn.getAddress().getOffset())
+            targets: list[int] = []
+            for ref in insn.getReferencesFrom():
+                rt = ref.getReferenceType()
+                if rt is None or not isinstance(rt, RefType) or not rt.isCall():
+                    continue
+                to = ref.getToAddress()
+                # Require the ref to land EXACTLY on a function entry (getFunctionAt, not
+                # getFunctionContaining): a computed call's resolved target is an entry, and the
+                # entry-exact form refuses mid-function garbage, keeping the rung exact.
+                if to is None:
+                    continue
+                tfn = fm.getFunctionAt(to)
+                if tfn is None:
+                    continue
+                if tfn.isThunk():
+                    th = tfn.getThunkedFunction(True)
+                    if th is not None:
+                        tfn = th
+                # Resolve ONLY to in-program functions. An import/PLT target lives in Ghidra's
+                # synthetic EXTERNAL space, where getOffset() returns a tiny space-local number
+                # (1, 3, 0x11…) that would both collide with real low addresses and dangle in a
+                # call graph keyed on the in-binary function table. Indirect→import edges are a
+                # separate model (import xrefs already exist); a later rung if we want them here.
+                ep = tfn.getEntryPoint()
+                if tfn.isExternal() or ep is None or ep.isExternalAddress():
+                    continue
+                tgt = _u64(ep.getOffset())
+                if tgt not in targets:
+                    targets.append(tgt)
+            if targets:
+                out[site] = targets
+        return out
+
+    @staticmethod
     def _functions(program) -> list[Function]:
         from ghidra.program.model.block import BasicBlockModel  # type: ignore
         from ghidra.util.task import TaskMonitor  # type: ignore
@@ -188,7 +247,11 @@ class GhidraSpineAdapter(SpineAdapter):
                 while dests.hasNext():
                     dests.next(); edges += 1
             called = set(f.getCalledFunctions(monitor))
-            indirect_calls = len(GhidraSpineAdapter._indirect_call_sites(program, f))
+            ind_sites = GhidraSpineAdapter._indirect_call_sites(program, f)
+            indirect_calls = len(ind_sites)
+            # P8: of those indirect sites, how many Ghidra already bound to ≥1 target.
+            resolved_sites = GhidraSpineAdapter._indirect_targets(program, f)
+            indirect_resolved = sum(1 for s in ind_sites if s in resolved_sites)
             # per-function stack canary: the function references the checker. binary.canary says
             # "the toolchain emits canaries"; THIS says "this function is actually protected" —
             # the distinction drives exploitability (a canaried overflow is abort, not control).
@@ -202,6 +265,7 @@ class GhidraSpineAdapter(SpineAdapter):
                 complexity=max(1, edges - nblocks + 2),  # cyclomatic
                 stackframe=int(f.getStackFrame().getFrameSize()),
                 indirect_calls=indirect_calls,
+                indirect_resolved=indirect_resolved,
                 variadic=bool(f.hasVarArgs()),
                 recursive=f in called,
                 canary=canary,
@@ -222,11 +286,21 @@ class GhidraSpineAdapter(SpineAdapter):
             for callee in f.getCalledFunctions(monitor):
                 out.append(Call(caller=caller, callee=_u64(callee.getEntryPoint().getOffset()),
                                 site=caller, indirect=False))
-            # indirect call sites: real edges Ghidra could not bind to a target. Recorded
-            # with callee=0 (unresolved) so `call.indirect` and the coverage counts see them;
-            # VSA/points-to resolution of the target is a later T2 rung (§6.3).
+            # indirect call sites: real edges Ghidra could not statically bind. P8 increment 1
+            # recovers the targets Ghidra's own analyzers already computed (COMPUTED_CALL refs);
+            # those become real edges (resolved_by="ghidra_ref", indirect=True) so reachability /
+            # `chain` / coverage see them. Sites still unbound keep the callee=0 sentinel so they
+            # remain visible to `call.indirect` and honestly count as unresolved — the remaining
+            # value-set / points-to rungs (§6.3) attack those.
+            resolved_sites = GhidraSpineAdapter._indirect_targets(program, f)
             for site in GhidraSpineAdapter._indirect_call_sites(program, f):
-                out.append(Call(caller=caller, callee=0, site=site, indirect=True))
+                tgts = resolved_sites.get(site)
+                if tgts:
+                    for tgt in tgts:
+                        out.append(Call(caller=caller, callee=tgt, site=site,
+                                        indirect=True, resolved_by="ghidra_ref"))
+                else:
+                    out.append(Call(caller=caller, callee=0, site=site, indirect=True))
         return out
 
     # -- T0 entities -------------------------------------------------------------

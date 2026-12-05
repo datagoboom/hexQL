@@ -30,7 +30,7 @@ def _atomic_write_json(path: str, obj: dict) -> None:
 
 from hexql.spine.adapter import Entities
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # DDL per table. Keep column order in sync with `_rows` below.
 _DDL = """
@@ -44,12 +44,14 @@ CREATE TABLE bininfo (
 CREATE TABLE functions (
     addr UBIGINT, name VARCHAR, size UBIGINT, nargs INTEGER, nlocals INTEGER,
     nblocks INTEGER, edges INTEGER, complexity INTEGER, stackframe INTEGER,
-    maxbuf INTEGER, indirect_calls INTEGER, is_variadic BOOLEAN, recursive BOOLEAN,
+    maxbuf INTEGER, indirect_calls INTEGER, indirect_resolved INTEGER,
+    is_variadic BOOLEAN, recursive BOOLEAN,
     has_loop BOOLEAN, canary BOOLEAN, is_entry BOOLEAN
 );
 CREATE INDEX idx_func_addr ON functions(addr);
 CREATE INDEX idx_func_name ON functions(name);
-CREATE TABLE calls (caller UBIGINT, callee UBIGINT, site UBIGINT, indirect BOOLEAN);
+CREATE TABLE calls (caller UBIGINT, callee UBIGINT, site UBIGINT, indirect BOOLEAN,
+                    resolved_by VARCHAR);
 CREATE INDEX idx_call_caller ON calls(caller);
 CREATE INDEX idx_call_callee ON calls(callee);
 CREATE TABLE sections (
@@ -82,9 +84,10 @@ def _rows(e: Entities) -> dict[str, list[tuple]]:
                      b.signed, b.cfg, b.version, b.entropy, b.has_overlay, b.baddr,
                      len(e.functions))],
         "functions": [(f.addr, f.name, f.size, f.nargs, f.nlocals, f.nblocks, f.edges,
-                       f.complexity, f.stackframe, f.maxbuf, f.indirect_calls, f.variadic,
+                       f.complexity, f.stackframe, f.maxbuf, f.indirect_calls,
+                       f.indirect_resolved, f.variadic,
                        f.recursive, f.has_loop, f.canary, f.is_entry) for f in e.functions],
-        "calls": [(c.caller, c.callee, c.site, c.indirect) for c in e.calls],
+        "calls": [(c.caller, c.callee, c.site, c.indirect, c.resolved_by) for c in e.calls],
         "sections": [(s.name, s.perms, s.size, s.vsize, s.entropy, s.is_code, s.is_rwx)
                      for s in e.sections],
         "imports_": [(im.name, im.addr, im.lib, im.ordinal) for im in e.imports],
