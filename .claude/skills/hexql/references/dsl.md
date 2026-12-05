@@ -65,9 +65,11 @@ Aliases: `func`/`funcs`/`functions`→`function`, `calls`→`call`, `imports`→
 `function`.
 
 **binary** — one row. `format arch bits endian stripped static pic nx canary relro fortify
-signed cfg version entropy has_overlay baddr`. Relation: `sink_coverage`. On PE, `nx`=DEP,
-`pic`=ASLR, `cfg`=Control Flow Guard, `signed`=Authenticode, `version`=VS_FIXEDFILEINFO
-(e.g. `1.1.4.0`); these come from the PE header, not the ELF-centric fields.
+signed cfg version entropy has_overlay baddr`. Relation: `sink_coverage`. Hardening is parsed
+from the container format directly (not Ghidra's summary): on ELF `pic`=ET_DYN (shared obj/PIE),
+`nx`=non-executable PT_GNU_STACK, `relro`∈`none|partial|full` (PT_GNU_RELRO, +DT_BIND_NOW⇒full),
+`canary`=`__stack_chk` present, `fortify`=`*_chk` imports. On PE, `nx`=DEP, `pic`=ASLR,
+`cfg`=Control Flow Guard, `signed`=Authenticode, `version`=VS_FIXEDFILEINFO (e.g. `1.1.4.0`).
 
 **function** — `name addr size nargs nlocals nblocks edges complexity stackframe maxbuf
 indirect_calls indirect_resolved variadic recursive has_loop canary is_entry reachable entry_distance is_handler`.

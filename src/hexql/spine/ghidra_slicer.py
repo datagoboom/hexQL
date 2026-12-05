@@ -443,6 +443,13 @@ def _size_arith_fact(sink, argvn, PcodeOp) -> dict:
         if (sink.get("subtype") or "") not in ("size",):
             return {}
         d = argvn.getDef() if argvn is not None else None
+        # Peel copies/casts first: a non-constant add reached through a size_t CAST of pointer
+        # arithmetic — size = (size_t)(a + b) — must still read as `add`, not be silently missed
+        # at the cast (the examined-negative the faithfulness audit flagged). Mirrors _len_bound.
+        depth = 0
+        while d is not None and d.getOpcode() in (PcodeOp.COPY, PcodeOp.CAST) and depth < 16:
+            d = d.getInput(0).getDef()
+            depth += 1
         if d is None:
             return {"size_arith": None, "int_overflow_risk": False}
         oc = d.getOpcode()

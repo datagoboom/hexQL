@@ -115,6 +115,86 @@ class GhidraSpineAdapter(SpineAdapter):
         return f"{ms >> 16}.{ms & 0xffff}.{ls >> 16}.{ls & 0xffff}"
 
     @staticmethod
+    def _elf_facts(path: str) -> dict | None:
+        """NX / PIC / RELRO parsed straight from the ELF — the authoritative source. Ghidra's
+        ELF-centric summary was unfaithful here (it reported every ELF as pic:false via a dead
+        format-name test, nx:false hardcoded, and relro never set — faithfulness audit 2026-12-05,
+        all in the unsafe direction). Like `_pe_facts`, read the container format ourselves rather
+        than trust the disassembler; no GPL dependency. None if not ELF.
+
+          pic   = ET_DYN (shared object or PIE)
+          nx    = PT_GNU_STACK present and NOT executable
+          relro = none | partial (PT_GNU_RELRO) | full (+ DT_BIND_NOW / DF_BIND_NOW / DF_1_NOW)
+        """
+        import struct
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            return None
+        if len(data) < 64 or data[:4] != b"\x7fELF":
+            return None
+        try:
+            is64 = data[4] == 2
+            en = "<" if data[5] == 1 else ">"
+            e_type = struct.unpack_from(en + "H", data, 16)[0]
+            pic = e_type == 3                               # ET_DYN
+            if is64:
+                e_phoff = struct.unpack_from(en + "Q", data, 32)[0]
+                e_phentsize = struct.unpack_from(en + "H", data, 54)[0]
+                e_phnum = struct.unpack_from(en + "H", data, 56)[0]
+            else:
+                e_phoff = struct.unpack_from(en + "I", data, 28)[0]
+                e_phentsize = struct.unpack_from(en + "H", data, 42)[0]
+                e_phnum = struct.unpack_from(en + "H", data, 44)[0]
+            PT_DYNAMIC, PT_GNU_STACK, PT_GNU_RELRO = 2, 0x6474E551, 0x6474E552
+            nx, relro, dyn = False, "none", None
+            phdr = 56 if is64 else 32
+            for i in range(min(e_phnum, 4096)):
+                off = e_phoff + i * e_phentsize
+                if off + phdr > len(data):
+                    break
+                p_type = struct.unpack_from(en + "I", data, off)[0]
+                if is64:
+                    p_flags = struct.unpack_from(en + "I", data, off + 4)[0]
+                    p_offset = struct.unpack_from(en + "Q", data, off + 8)[0]
+                    p_filesz = struct.unpack_from(en + "Q", data, off + 32)[0]
+                else:
+                    p_offset = struct.unpack_from(en + "I", data, off + 4)[0]
+                    p_filesz = struct.unpack_from(en + "I", data, off + 16)[0]
+                    p_flags = struct.unpack_from(en + "I", data, off + 24)[0]
+                if p_type == PT_GNU_STACK:
+                    nx = not (p_flags & 1)                  # PF_X = 1
+                elif p_type == PT_GNU_RELRO:
+                    relro = "partial"
+                elif p_type == PT_DYNAMIC:
+                    dyn = (p_offset, p_filesz)
+            if relro == "partial" and dyn is not None:       # BIND_NOW upgrades partial -> full
+                off, sz = dyn
+                esz = 16 if is64 else 8
+                end = min(off + sz, len(data))
+                DT_NULL, DT_BIND_NOW, DT_FLAGS, DT_FLAGS_1 = 0, 24, 30, 0x6FFFFFFB
+                DF_BIND_NOW, DF_1_NOW = 0x8, 0x1
+                p = off
+                while p + esz <= end:
+                    if is64:
+                        tag = struct.unpack_from(en + "q", data, p)[0]
+                        val = struct.unpack_from(en + "Q", data, p + 8)[0]
+                    else:
+                        tag = struct.unpack_from(en + "i", data, p)[0]
+                        val = struct.unpack_from(en + "I", data, p + 4)[0]
+                    if tag == DT_BIND_NOW or (tag == DT_FLAGS and val & DF_BIND_NOW) \
+                            or (tag == DT_FLAGS_1 and val & DF_1_NOW):
+                        relro = "full"
+                        break
+                    if tag == DT_NULL:
+                        break
+                    p += esz
+            return {"pic": pic, "nx": nx, "relro": relro}
+        except Exception:
+            return None
+
+    @staticmethod
     def _binary_info(program, path, sha256, import_names) -> BinaryInfo:
         lang = program.getLanguage()
         fmt = (program.getExecutableFormat() or "").lower()
@@ -124,12 +204,17 @@ class GhidraSpineAdapter(SpineAdapter):
         # best-effort hardening heuristics (validate on live Ghidra; r2 does these natively):
         canary = any("__stack_chk" in n for n in import_names)
         fortify = any(n.endswith("_chk") for n in import_names)
-        pic = bool(program.getImageBase() and "DYN" in str(program.getExecutableFormat() or ""))
-        nx = False
-        cfg = False
-        signed = False
+        # NX / PIC / RELRO: parse the container format ourselves (authoritative), not Ghidra's
+        # summary. The old ELF pic/nx were a dead format-name test + a hardcoded false — wrong in
+        # the unsafe direction (faithfulness audit 2026-12-05). relro is now computed for ELF too.
+        pic = nx = cfg = signed = False
+        relro = "none"
         version = ""
-        if norm == "pe":
+        if norm == "elf":
+            ef = GhidraSpineAdapter._elf_facts(path)
+            if ef is not None:
+                pic, nx, relro = ef["pic"], ef["nx"], ef["relro"]
+        elif norm == "pe":
             # PE: hardening + version live in the PE header/resources, not the ELF-centric fields.
             pe = GhidraSpineAdapter._pe_facts(path)
             if pe is not None:
@@ -142,9 +227,9 @@ class GhidraSpineAdapter(SpineAdapter):
             path=path, sha256=sha256, format=norm, arch=lang.getProcessor().toString().lower(),
             bits=int(lang.getLanguageDescription().getSize()),
             endian="big" if lang.isBigEndian() else "little", stripped=bool(stripped),
-            canary=canary, fortify=fortify, pic=pic, nx=nx, cfg=cfg, signed=signed,
+            canary=canary, fortify=fortify, pic=pic, nx=nx, relro=relro, cfg=cfg, signed=signed,
             version=version, baddr=_u64(program.getImageBase().getOffset()),
-            # relro / entropy / overlay: deeper header pass (later phase)
+            # entropy / overlay: deeper header pass (later phase)
         )
 
     # -- functions / call graph --------------------------------------------------
@@ -313,17 +398,25 @@ class GhidraSpineAdapter(SpineAdapter):
         fm = program.getFunctionManager()
         for f in fm.getFunctions(True):
             caller = _u64(f.getEntryPoint().getOffset())
+            ind_sites = GhidraSpineAdapter._indirect_call_sites(program, f)
+            # callees this caller reaches via a P8-resolved COMPUTED call. getCalledFunctions()
+            # counts a resolved computed-call target as a "called function", so without this it
+            # would also emit as a direct edge (site=caller) — double-labeling the same transfer
+            # direct AND indirect (faithfulness audit nit). The indirect edge below is the honest
+            # one (it carries the real site + resolved_by), so suppress the direct duplicate.
+            resolved_callees = {c for s in ind_sites for (c, _m) in res.get(s, [])}
             for callee in f.getCalledFunctions(monitor):
-                out.append(Call(caller=caller, callee=_u64(callee.getEntryPoint().getOffset()),
-                                site=caller, indirect=False))
-            # indirect call sites: real edges Ghidra could not statically bind. P8 resolves the
-            # tractable ones from the shared map — P8a (COMPUTED_CALL refs, resolved_by="ghidra_ref")
-            # plus P8b/P8c value-set targets ("const"/"global_ptr"/"vtable") — as real edges
-            # (indirect=True) so reachability / `chain` / coverage see them. A site with several
-            # targets (jump table / vtable candidates) emits one edge each (over_approx, safe).
+                ca = _u64(callee.getEntryPoint().getOffset())
+                if ca in resolved_callees:
+                    continue
+                out.append(Call(caller=caller, callee=ca, site=caller, indirect=False))
+            # indirect call sites: real edges Ghidra could not statically bind. P8a resolves the
+            # tractable ones from the shared map (COMPUTED_CALL refs, resolved_by="ghidra_ref") as
+            # real edges (indirect=True) so reachability / `chain` / coverage see them. A site with
+            # several targets (a jump table) emits one edge each (over_approx, the safe direction).
             # Sites still unbound keep the callee=0 sentinel: visible to `call.indirect`, honestly
             # counted unresolved — the points-to residual (runtime heap-struct field) remains.
-            for site in GhidraSpineAdapter._indirect_call_sites(program, f):
+            for site in ind_sites:
                 tgts = res.get(site)
                 if tgts:
                     for tgt, method in tgts:
@@ -355,8 +448,14 @@ class GhidraSpineAdapter(SpineAdapter):
         thus the sink join, §6.1) land on. Externals without a thunk are still recorded.
         """
         out: list[Import] = []
-        seen: set[str] = set()
         fm = program.getFunctionManager()
+        rm = program.getReferenceManager()
+        # ONE row per import name. An external can have several thunks (a .plt stub AND an
+        # external-block stub); appending per-thunk double-listed every PLT-backed import and
+        # inflated `count` ~1.6-2x (faithfulness audit 2026-12-05). Keep, per name, the thunk
+        # with the most incoming references — that is the entry call sites actually land on, so
+        # its callsites/xrefs drive the sink join (§6.1); the stray stub carried callsites=1.
+        best: dict[str, tuple[int, int, object]] = {}   # name -> (refcount, addr, lib)
         for f in fm.getFunctions(True):
             if not f.isThunk():
                 continue
@@ -368,12 +467,21 @@ class GhidraSpineAdapter(SpineAdapter):
                 lib = tf.getParentNamespace().getName()
             except Exception:
                 pass
-            out.append(Import(name=tf.getName(),
-                              addr=_u64(f.getEntryPoint().getOffset()), lib=lib))
-            seen.add(tf.getName())
+            name = tf.getName()
+            try:
+                rc = int(rm.getReferenceCountTo(f.getEntryPoint()))
+            except Exception:
+                rc = 0
+            addr = _u64(f.getEntryPoint().getOffset())
+            if name not in best or rc > best[name][0]:
+                best[name] = (rc, addr, lib)
+        for name, (_rc, addr, lib) in best.items():
+            out.append(Import(name=name, addr=addr, lib=lib))
+        seen = set(best)
         for s in program.getSymbolTable().getExternalSymbols():
             if s.getName() in seen:
                 continue
+            seen.add(s.getName())
             addr = 0
             try:
                 a = s.getAddress()
