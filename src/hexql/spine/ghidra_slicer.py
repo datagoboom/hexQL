@@ -259,6 +259,16 @@ def _symbol_array_size(vn, hf, PcodeOp):
         if st is None or not st.isStackStorage():
             return None
         dt = sym.getDataType()
+        # A pointer local holds an ADDRESS (e.g. a walloc/malloc result): the copy writes to *p —
+        # on the heap — not into the 8-byte pointer slot. Treating its slot as an 8-byte stack
+        # buffer is a false stack_oob_risk; fall through so the def-based path classifies it
+        # (CALL -> heap). Only a real array/struct buffer on the stack is a fixed destination.
+        try:
+            from ghidra.program.model.data import Pointer  # type: ignore
+            if isinstance(dt, Pointer):
+                return None
+        except Exception:
+            pass
         length = int(dt.getLength()) if dt is not None and dt.getLength() else 0
         extent = _slot_extent(int(st.getStackOffset()), hf, PcodeOp) or 0
         size = max(length, extent)
