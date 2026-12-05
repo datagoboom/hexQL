@@ -3,7 +3,8 @@
 The query is the index into the disassembly. One query returns one **entity type** (its
 *return root*) as a list of items; each item has `addr`, `label`, `kind`, `fields` (the
 scalars), and `refs` (at least `addr`, for `read`/`annotate`). Every result also carries a
-`coverage` object.
+`coverage` object. (Response keys: a normal query puts its list under **`items`**; a
+`group_by` aggregate puts its buckets under **`rows`**; `chain` uses `witness`/`paths`.)
 
 ## Contents
 - [Shape of a query](#shape-of-a-query)
@@ -227,6 +228,17 @@ chain (function.is_handler) -> (sink.category:CMD_EXEC) avoiding (guard.kind:aut
 chain (source.category:NETWORK) -> (sink.category:MEM_FREE) avoiding (guard.kind:lock)
 ```
 
+**Granularity — read this.** `avoiding` walls off whole *functions*. When a sink-function also
+*contains* an avoided guard, hexQL cannot prove (at call-graph granularity) that the guard
+**dominates** the sink — the guard may gate a different path in that function. So `exists`/`paths`
+report only the **provably-unguarded** reaches, and any reach to a guard-co-resident sink is
+surfaced separately under **`guard_coresident`** (`{functions, witness, paths, count}`, domination
+undetermined — read the function to confirm). Do not read `exists:false` as "safe" when
+`guard_coresident` is present; those are leads to verify. (A block/dominator-level `avoiding` is
+roadmap.) Also note `avoided:0` is vacuous when the selector matches nothing — e.g.
+`avoiding (guard.kind:authz)` on a binary with no authz guards walls off nothing, so every path
+"survives"; that is *absence of a guard class*, not *absence of a needed check*.
+
 ## Patch diffing: `delta` & lineage
 
 Cross-version diffing is the n-day workflow. First compute a pairwise diff, then query the
@@ -299,3 +311,11 @@ sink. The response reports `names_recovered`.
   don't paste `nm`/`objdump` file offsets.
 - **Score is a prior, not a verdict.** On large parsers many sinks tie; filter by category /
   `source_reachable` / `arg[N].tainted` and read, rather than trusting the top of the list.
+- **Substring name match bites.** `function.name:http_parser` also matches `http_parser_free`
+  (substring, per the operator table). `group_by function.name` to see what actually matched, or
+  anchor with a glob (`name:http_parser` vs a distinct prefix) — a "phantom sink in function X"
+  is usually two functions sharing a name prefix.
+- **`not sink.function.annotations` ≠ unreviewed, exactly.** A sink whose owning function is
+  unknown (`function:null` — an orphan/cold fragment) can be annotated at its callsite (counting
+  toward reviewed) yet never leaves this frontier query, since it has no function relation to
+  carry the note. The two metrics diverge for such sinks; don't chase them as a live frontier.

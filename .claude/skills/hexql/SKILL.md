@@ -58,6 +58,10 @@ curl -s -XPOST $B/query -H 'content-type: application/json' \
 
 # 3. read the directed site. level = bytes | asm | pcode | decomp (first read analyzes,
 #    then the program is held warm, so later reads are instant).
+#    asm/pcode = a WINDOWED line-slice around addr (snaps to the containing instruction and
+#    reports `snapped_from` if your addr wasn't a boundary) — not whole-function, so don't
+#    conclude "no CALL here" from one window. decomp = WHOLE function. Result keys:
+#    decomp -> `decomp`, asm -> `lines`, pcode -> `pcode`, bytes -> `bytes` (not `text`).
 curl -s -XPOST $B/read -H 'content-type: application/json' \
      -d '{"binary":"<SHA>","addr":<addr>,"level":"decomp"}'
 

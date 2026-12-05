@@ -442,6 +442,11 @@ binaries, n-day / patch analysis, PE/Windows**.
   import naming is the remaining gap.
 - ⬜ **P8 Indirect-call resolution.** VSA/points-to behind the `SpineAdapter` — resolve P1's unresolved
   edges, complete the call graph (C++/COM v-tables), earn binaries back to `full` coverage. *Hard; Tier 2.*
+- ⬜ **P9 Block/dominator-level `avoiding`.** Today `avoiding` walls off whole functions, so a guard and a
+  sink co-resident in one function can't be told apart — hexQL honestly surfaces that as `guard_coresident`
+  (domination undetermined) rather than crediting it. The resolution is a per-function CFG with basic-block
+  dominators (needs block-successor edges from the adapter) so `avoiding` can require the guard to *dominate*
+  the sink's block. *Surfaced by multi-pass agent triage — the real limit once the memcpy surface is clean.*
 
 **Parked (recorded with rationale; revisitable)**
 - ⏸ Dataflow recall extensions — the architecture routes around weak taint (composition wins).
