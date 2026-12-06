@@ -8,6 +8,7 @@ __pycache__/
 /store/
 /inbox/
 vendor/
+/docs/
 *.t2.json
 
 .claude/*
